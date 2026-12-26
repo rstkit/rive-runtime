@@ -61,6 +61,12 @@ newoption({
     default = 'host',
 })
 
+-- Premake stopped supporting "--os=android". Add our own flag for android.
+newoption({
+    trigger = 'for_android',
+    description = 'compile for android (supersedes --os)',
+})
+
 newoption({
     trigger = 'android_api',
     description = 'Target Android API version number',
@@ -122,6 +128,137 @@ newoption({
     description = 'compile for unreal engine',
 })
 
+newoption({
+    trigger = 'with-asan',
+    description = 'enable AddressSanitizer',
+})
+
+newoption({
+    trigger = 'with-tsan',
+    description = 'enable ThreadSanitizer',
+})
+
+newoption({
+    trigger = 'with_ubsan',
+    description = 'enable UndefinedBehaviorSanitizer',
+})
+
+newoption({ trigger = 'with_optick', description = 'use optick profiler' })
+if _OPTIONS['with_optick'] then
+    defines({ 'RIVE_OPTICK' })
+    RIVE_OPTICK_URL = 'bombomby/optick'
+    RIVE_OPTICK_VERSION = '1.4.0.0'
+end
+
+newoption({
+    trigger = 'with_rive_path_query',
+    description = 'Deferred render paths retain a queryable RawPath twin on '
+        .. 'request, for hosts that hit test and measure recorded paths.',
+})
+if _OPTIONS['with_rive_path_query'] then
+    defines({ 'WITH_RIVE_PATH_QUERY' })
+end
+
+-- These defines change class layouts, so a project generated without the
+-- runtime's premake5.lua, like our Apple renderer, still has to get them.
+newoption({
+    trigger = 'with_rive_scripting',
+    description = 'Enables scripting for the runtime.',
+})
+newoption({
+    trigger = 'scripting_vm',
+    value = 'VM',
+    description = 'Scripting execution backend.',
+    allowed = {
+        { 'luau', 'Native Luau VM (default)' },
+        { 'wasm', 'WAMR executing wasm script modules, no Luau in the build' },
+        { 'both', 'Both backends, for differential tools' },
+    },
+    default = 'luau',
+})
+newoption({
+    trigger = 'with_rive_text',
+    description = 'Compiles in text features.',
+})
+newoption({
+    trigger = 'with_rive_audio',
+    value = 'disabled',
+    description = 'The audio mode to use.',
+    allowed = { { 'disabled' }, { 'system' }, { 'external' } },
+})
+newoption({
+    trigger = 'with_rive_opus',
+    description = 'Decodes CELT only Ogg Opus audio. Link rive_opus too.',
+})
+newoption({
+    trigger = 'with_rive_audio_imports',
+    description = 'Also decodes what our converter never writes: Ogg FLAC, AIFF, W64, RF64, RIFX and MPEG layers I and II.',
+})
+newoption({
+    trigger = 'with_rive_layout',
+    description = 'Compiles in layout features.',
+})
+-- Filters rather than _OPTIONS checks, since hosts set these options after
+-- loading this.
+filter({ 'options:with_rive_scripting' })
+do
+    defines({ 'WITH_RIVE_SCRIPTING' })
+end
+-- The wasm backend carries no Luau in any capacity; every other backend
+-- keeps it, and 'both' runs the two side by side for differential tools.
+filter({ 'options:with_rive_scripting', 'options:not scripting_vm=wasm' })
+do
+    defines({ 'WITH_RIVE_SCRIPTING_LUAU' })
+end
+for _, vm in ipairs({ 'wasm', 'both' }) do
+    filter({ 'options:with_rive_scripting', 'options:scripting_vm=' .. vm })
+    do
+        defines({ 'WITH_RIVE_SCRIPTING_WASM' })
+    end
+end
+filter({ 'options:with_rive_text' })
+do
+    defines({ 'WITH_RIVE_TEXT' })
+end
+filter({ 'options:with_rive_audio=system' })
+do
+    defines({ 'WITH_RIVE_AUDIO', 'MA_NO_RESOURCE_MANAGER' })
+end
+filter({ 'options:with_rive_audio=external' })
+do
+    defines({
+        'WITH_RIVE_AUDIO',
+        'EXTERNAL_RIVE_AUDIO_ENGINE',
+        'MA_NO_DEVICE_IO',
+        'MA_NO_RESOURCE_MANAGER',
+    })
+end
+filter({ 'options:with_rive_opus' })
+do
+    defines({ 'WITH_RIVE_OPUS' })
+end
+filter({ 'options:with_rive_layout' })
+do
+    defines({ 'WITH_RIVE_LAYOUT' })
+end
+filter({})
+
+newoption({ trigger = 'with_microprofile', description = 'use microprofile profiler' })
+if _OPTIONS['with_microprofile'] then
+    defines({ 'RIVE_MICROPROFILE' })
+    RIVE_MICROPROFILE_URL = 'aliasbinman/microprofile'
+    RIVE_MICROPROFILE_VERSION = 'rivebuild'
+end
+
+newoption({
+    trigger = 'prof_level_max',
+    value = '0..4',
+    description = 'Compile-time max tier for RIVE_PROF_SCOPE_L / GPUNAME_L / SCOPENAME_L. Markers with level > N drop at preprocess time. 0 = frame markers only (cheapest), 4 = everything. Default 0.',
+})
+if _OPTIONS['prof_level_max'] then
+    defines({ 'RIVE_PROF_LEVEL_MAX=' .. _OPTIONS['prof_level_max'] })
+end
+
 location(RIVE_BUILD_OUT)
 targetdir(RIVE_BUILD_OUT)
 objdir(RIVE_BUILD_OUT .. '/obj')
@@ -137,6 +274,34 @@ filter({ 'options:not with-exceptions' })
 exceptionhandling('Off')
 filter({ 'options:with-exceptions' })
 exceptionhandling('On')
+
+filter({ 'options:with-asan' })
+do
+    sanitize({ 'Address' })
+
+    -- Edit & continue and incremental link are not compatible with ASAN in MSVC.
+    editandcontinue('Off')
+    flags({ 'NoIncrementalLink' })
+end
+
+-- Premake beta2, which some workflows install, has no Thread value for sanitize.
+filter({ 'options:with-tsan', 'system:not windows' })
+do
+    buildoptions({ '-fsanitize=thread' })
+    linkoptions({ '-fsanitize=thread' })
+end
+
+filter({ 'options:with_ubsan', 'system:not windows' })
+do
+    buildoptions({
+        '-fsanitize=undefined',
+        '-fno-sanitize-recover=all'
+    })
+    linkoptions({
+        '-fsanitize=undefined',
+        '-fno-sanitize-recover=all'
+    })
+end
 
 filter({ 'options:with-pic' })
 do
@@ -158,14 +323,37 @@ do
     optimize('On')
 end
 
+-- Generate PDBs in Release builds on Windows for Sentry crash symbolication.
+filter({ 'options:config=release', 'system:windows' })
+do
+    symbols('On')
+end
+
 filter({ 'options:config=release', 'options:not no-lto', 'system:not macosx', 'system:not ios' })
 do
-    flags({ 'LinkTimeOptimization' })
+    if linktimeoptimization then
+        linktimeoptimization('On')
+    else
+        -- Deprecated way of turning on LTO, for older versions of premake.
+        flags({ 'LinkTimeOptimization' })
+    end
+end
+
+if _OPTIONS['arch'] == 'universal' then
+    -- ar updates an archive in place, which it refuses once the archive is
+    -- fat, so an incremental universal build writes each one afresh.
+    local base_gettoolname = premake.tools.clang.gettoolname
+    function premake.tools.clang.gettoolname(cfg, tool)
+        if tool == 'ar' then
+            return 'rm -f $out && ar'
+        end
+        return base_gettoolname(cfg, tool)
+    end
 end
 
 filter({ 'options:config=release', 'options:not no-lto', 'system:macosx or ios' })
 do
-    -- The 'LinkTimeOptimization' flag attempts to use llvm-ar, which doesn't always exist on macos.
+    -- The 'linktimeoptimization' command attempts to use llvm-ar, which doesn't always exist on macos.
     buildoptions({ '-flto=full' })
     linkoptions({ '-flto=full' })
 end
@@ -252,12 +440,46 @@ do
     runtime('Release')
 end
 
--- for latest builds we leave toolsversion unset so that it automatically chooses the latest version
-filter({ 'options:toolsversion != latest' })
-do
-    -- this is because unreal "prefers" certain msvc versions so we try to match it from the python build script
-    toolsversion(_OPTIONS['toolsversion'])
+-- Opt in to Incredibuild-friendly MSVC settings by setting
+-- $RIVE_USE_INCREDIBUILD. (See also the Incredibuild handling in
+-- build_rive.sh.)
+if os.getenv('RIVE_USE_INCREDIBUILD') then
+    -- Debug only: release enables LTO (/LTCG) above, which is incompatible with
+    -- /INCREMENTAL -- the linker warns (LNK4075) and drops one of them.
+    -- Incremental linking is a debug-iteration feature anyway, so scope it (and
+    -- the rest of these tweaks) to debug, where LTO is already disabled.
+    filter({ 'system:windows', 'options:not for_unreal', 'options:config=debug' })
+    do
+        if type(incrementallink) == 'function' then
+            incrementallink('On')
+        else
+            -- Older Premake automatically passes /INCREMENTAL to Visual Studio Debug configs.
+        end
+        if linktimeoptimization then
+            linktimeoptimization('Off') -- Disables /LTCG.
+        else
+            removeflags({ 'LinkTimeOptimization' })
+        end
+        symbols('On') -- Turns on MSVC debug symbol generation.
+        editandcontinue('Off') -- Disables /ZI (Edit & Continue) and forces /Zi (Program Database).
+        -- Embeds the debug symbols directly into each individual .obj file
+        -- instead of a single shared PDB (/Z7), which can create contention on
+        -- a massively parallel build. (The final monolithic PDB is then
+        -- generated normally during the link step).
+        debugformat "c7"
+    end
 end
+
+-- Unreal requires c++20 under most circumstances. However, some platforms require 17. So make it a seperate flag
+newoption({ trigger = 'cpp20', description = 'use c++ 20 standard' })
+filter({'options:cpp20'})
+do
+    cppdialect('C++20')
+end
+
+-- Unreal "prefers" certain msvc versions so we try to match it from the python build script by using "toolsversion" option
+-- this defaults to "latest" which will just do the default behavior anyway. So no need for a check
+toolsversion(_OPTIONS['toolsversion'])
 
 filter({ 'system:windows', 'options:toolset=clang' })
 do
@@ -355,47 +577,114 @@ end
 
 filter({})
 
+-- os.target() does not seem to be getting updated when system( ) is changed (for instance, when
+-- building on Windows, it stays 'windows' even after we do system('android') which means if we
+-- use it directly, we will include more things than are strictly necessary.
+--
+-- Instead, make an alias that we can use instead that we set manually based on calls to system()
+-- Additionally, premake deprecated `--os=android` which is why the custom system() call is 
+-- needed in the first place (otherwise the build script would just be passing it in)
+rive_target_os = os.target()
+
+-- Native Windows targets only. Android and wasm happen to build through ninja
+-- on a Windows host too, but they retarget to the android_ndk/emsdk toolsets
+-- below and would choke on these flags.
+if os.host() == 'windows'
+    and _ACTION == 'ninja'
+    and not _OPTIONS['for_android']
+    and _OPTIONS['arch'] ~= 'wasm'
+    and _OPTIONS['arch'] ~= 'js'
+then
+    if _OPTIONS['toolset'] ~= 'clang' then
+        error('Unsupported toolset ' .. _OPTIONS['toolset'] .. '. Only clang is supported on windows/ninja')
+    end
+    -- The vstudio actions compile through clang-cl, but ninja invokes the clang
+    -- toolset's binaries directly, and premake's clang toolset names the GNU
+    -- archiver 'ar', which doesn't exist on Windows. Rename just that binary to
+    -- the llvm-ar that ships with Visual Studio.
+    --
+    -- Patch gettoolname in place rather than cloning into a new toolset the way
+    -- android_ndk and emsdk do below: those target a different system, but this
+    -- is still the clang toolset, and renaming it would stop every
+    -- 'toolset:clang' filter in the tree from matching (libwebp's -msse4.1
+    -- flags, for two).
+    local win_clang_tools = { ar = 'llvm-ar' }
+    local base_gettoolname = premake.tools.clang.gettoolname
+    function premake.tools.clang.gettoolname(cfg, tool)
+        return win_clang_tools[tool] or base_gettoolname(cfg, tool)
+    end
+
+    local WINDOWS_TARGET_ARCHS = {
+        host = 'x86_64', -- the system:windows filter above pins architecture('x64') regardless
+        x64 = 'x86_64',
+        x86 = 'i686',
+        arm64 = 'aarch64',
+        arm = 'armv7',
+    }
+    local target_arch = WINDOWS_TARGET_ARCHS[_OPTIONS['arch']]
+    if not target_arch then
+        error('Unsupported arch ' .. _OPTIONS['arch'] .. ' for windows/ninja')
+    end
+    local target = '--target=' .. target_arch .. '-pc-windows-msvc'
+    buildoptions({ target })
+
+    -- clang++ links through MSVC's link.exe by default, which can't read the
+    -- GNU thin archives some of our prebuilt dependencies ship (Dawn's
+    -- webgpu_dawn.lib -> LNK1107). lld-link reads them, and is already what the
+    -- vstudio ClangCL builds link with.
+    linkoptions({ target, '-fuse-ld=lld' })
+end
+
 -- Don't use filter() here because we don't want to generate the "android_ndk" toolset if not
 -- building for android.
-if _OPTIONS['os'] == 'android' then
+if _OPTIONS['for_android'] then
+    system('android')
+    rive_target_os = 'android'
+
     pic('on') -- Position-independent code is required for NDK libraries.
 
-    -- Detect the NDK.
-    EXPECTED_NDK_VERSION = 'r27c'
+    -- Android builds use r27d. Other integrations still build the runtime with r27c.
+    -- Once those integrations move to r27d, the guard can require r27d alone.
+    local supported_ndks = {
+        r27c = '27.2.12479018',
+        r27d = '27.3.13750724',
+    }
     ndk = os.getenv('NDK_PATH') or os.getenv('ANDROID_NDK') or '<undefined>'
-    local ndk_version = '<undetected>'
+    local release_name, revision
     local f = io.open(ndk .. '/source.properties', 'r')
     if f then
         for line in f:lines() do
-            local match = line:match('^Pkg.ReleaseName = (.+)$')
-            if match then
-                ndk_version = match
-                break
-            end
+            release_name = release_name or line:match('^Pkg%.ReleaseName%s*=%s*(%S+)')
+            revision = revision or line:match('^Pkg%.Revision%s*=%s*(%S+)')
         end
         f:close()
     end
-    if ndk_version ~= EXPECTED_NDK_VERSION then
+
+    -- Some distributions only provide one of the two identifiers.
+    local supported = false
+    for name, number in pairs(supported_ndks) do
+        if (release_name == name or revision == number)
+            and (not release_name or release_name == name)
+            and (not revision or revision == number) then
+            supported = true
+            break
+        end
+    end
+    if not supported then
         print()
-        print('** Rive requires Android NDK version ' .. EXPECTED_NDK_VERSION .. ' **')
+        print('** Rive requires Android NDK r27c or r27d **')
         print()
         print('To install via Android Studio:')
         print('  - Settings > SDK Manager > SDK Tools')
         print('  - Check "Show Package Details" at the bottom')
-        print('  - Select 27.2.12479018 under "NDK (Side by side)"')
+        print('  - Select '..supported_ndks.r27d..' under "NDK (Side by side)"')
         print('  - Note the value of "Android SDK Location"')
         print()
-        print('Then set the ANDROID_NDK environment variable:')
-        print('  - export ANDROID_NDK="<Android SDK Location>/ndk/27.2.12479018"')
+        print('Then set the NDK_PATH environment variable:')
+        print('  - export NDK_PATH="<Android SDK Location>/ndk/'..supported_ndks.r27d..'"')
         print()
-        error(
-            'Unsupported Android NDK\n  ndk: '
-                .. ndk
-                .. '\n  version: '
-                .. ndk_version
-                .. '\n  expected: '
-                .. EXPECTED_NDK_VERSION
-        )
+        error(string.format('Unsupported Android NDK at %s (name: %s, revision: %s); expected r27c or r27d',
+            ndk, release_name or '<undetected>', revision or '<undetected>'))
     end
 
     local ndk_toolchain = ndk .. '/toolchains/llvm/prebuilt'
@@ -421,18 +710,18 @@ if _OPTIONS['os'] == 'android' then
         premake.tools.android_ndk[k] = v
     end
 
-    -- Windows requires extentions for .cmd files.
-    local ndk_ext = ''
-    if os.host() == 'windows' then
-        ndk_ext = '.cmd'
-    end
-
     -- update the android_ndk toolset to use the appropriate binaries.
-    local android_ndk_tools = {
-        cc = ndk_toolchain .. '/bin/' .. android_target .. '-clang' .. ndk_ext,
-        cxx = ndk_toolchain .. '/bin/' .. android_target .. '-clang++' .. ndk_ext,
-        ar = ndk_toolchain .. '/bin/llvm-ar',
-    }
+    local android_ndk_tools = { ar = ndk_toolchain .. '/bin/llvm-ar' }
+    if os.host() == 'windows' then
+        -- Invoke clang directly instead of going through the .cmd wrappers,
+        -- which only add '--target=' and add a process layer between the build
+        -- system and the compiler.
+        android_ndk_tools.cc = ndk_toolchain .. '/bin/clang.exe --target=' .. android_target
+        android_ndk_tools.cxx = ndk_toolchain .. '/bin/clang++.exe --target=' .. android_target
+    else
+        android_ndk_tools.cc = ndk_toolchain .. '/bin/' .. android_target .. '-clang'
+        android_ndk_tools.cxx = ndk_toolchain .. '/bin/' .. android_target .. '-clang++'
+    end
     function premake.tools.android_ndk.gettoolname(cfg, tool)
         return android_ndk_tools[tool]
     end
@@ -491,6 +780,11 @@ filter({})
 filter('system:macosx')
 do
     defines({ 'RIVE_MACOSX' })
+end
+
+filter('system:windows')
+do
+    defines({ 'RIVE_WINDOWS' })
 end
 
 filter({})
@@ -599,6 +893,16 @@ if os.host() == 'macosx' then
         buildoptions({
             '-mmacosx-version-min=11.0',
         })
+        -- Pass the deployment target at LINK time too. Without this, the linker
+        -- stamps LC_BUILD_VERSION.minos from the build host's SDK, so a dylib
+        -- built against a newer SDK can advertise a higher min OS version and
+        -- fail to load on older macOS versions.
+        --
+        -- Note: buildoptions affects compilation only (e.g., availability macros)
+        -- and does not influence the link step that stamps the final dylib.
+        linkoptions({
+            '-mmacosx-version-min=11.0',
+        })
     end
 
     filter({ 'system:macosx', 'options:arch=host', 'action:xcode4' })
@@ -651,7 +955,7 @@ if os.host() == 'macosx' then
     filter({
         'system:macosx',
         'options:variant=maccatalyst',
-        'options:arch=arm64'
+        'options:arch=arm64',
     })
     do
         buildoptions({ '-target arm64-apple-ios14.0-macabi' })
@@ -660,7 +964,7 @@ if os.host() == 'macosx' then
     filter({
         'system:macosx',
         'options:variant=maccatalyst',
-        'options:arch=x64'
+        'options:arch=x64',
     })
     do
         buildoptions({ '-target x86_64-apple-ios14.0-macabi' })
@@ -686,6 +990,15 @@ if _OPTIONS['arch'] == 'wasm' or _OPTIONS['arch'] == 'js' then
         cxx = 'em++',
         ar = 'emar',
     }
+    if os.host() == 'windows' then
+        -- $PATH doesn't propogate to CreateProcess() on Windows. Resolve the
+        -- paths and execute them explicitly as shell scripts.
+        local emsdk_dir = os.getenv('EMSDK'):gsub("/", "\\")
+        local emsdk_tools_dir = emsdk_dir .. "\\upstream\\emscripten\\"
+        for key, value in pairs(emsdk_tools) do
+            emsdk_tools[key] = "python3 " .. emsdk_tools_dir .. value .. ".py"
+        end
+    end
     function premake.tools.emsdk.gettoolname(cfg, tool)
         return emsdk_tools[tool]
     end
@@ -697,6 +1010,8 @@ if _OPTIONS['arch'] == 'wasm' or _OPTIONS['arch'] == 'js' then
     end
 
     system('emscripten')
+    rive_target_os = 'emscripten'
+
     toolset('emsdk')
 
     linkoptions({ '-sALLOW_MEMORY_GROWTH=1', '-sDYNAMIC_EXECUTION=0' })
@@ -713,19 +1028,8 @@ if _OPTIONS['arch'] == 'wasm' or _OPTIONS['arch'] == 'js' then
 
     filter({ 'options:arch=wasm', 'options:no-wasm-simd' })
     do
-        linkoptions({ '-s MIN_SAFARI_VERSION=120000' })
-    end
-
-    filter({ 'options:arch=wasm', 'options:config=debug' })
-    do
-        buildoptions({
-            '-fsanitize=address',
-            '-g2',
-        })
-        linkoptions({
-            '-fsanitize=address',
-            '-g2',
-        })
+        -- 120200 (Safari 12.2) is the oldest emsdk >=4.0 supports; was 120000.
+        linkoptions({ '-s MIN_SAFARI_VERSION=120200' })
     end
 
     filter('options:arch=js')

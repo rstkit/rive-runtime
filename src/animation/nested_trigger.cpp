@@ -10,13 +10,34 @@ void NestedTrigger::fire(const CallbackData& value) { this->applyValue(); }
 
 void NestedTrigger::applyValue()
 {
-    auto inputInstance = input();
-    if (inputInstance != nullptr)
+  auto inputInstance = input();
+  if (inputInstance != nullptr)
+  {
+    auto numInput = SMITrigger::from(inputInstance);
+    if (numInput != nullptr)
     {
-        auto numInput = static_cast<SMITrigger*>(inputInstance);
-        if (numInput != nullptr)
-        {
-            numInput->fire();
-        }
+      numInput->fire();
     }
+  }
+  else
+  {
+    // No machine yet: a collapsed one would hold the trigger until it next
+    // advances, so this holds it until the machine is created.
+    m_pendingFire = true;
+  }
+}
+
+void NestedTrigger::resetHeld(const NestedInput* source)
+{
+  m_pendingFire = false;
+}
+
+void NestedTrigger::firePending()
+{
+  if (!m_pendingFire)
+  {
+    return;
+  }
+  m_pendingFire = false;
+  applyValue();
 }

@@ -5,7 +5,6 @@
 #ifndef RENDER_CONTEXT_HPP
 #define RENDER_CONTEXT_HPP
 
-#include "rive/shapes/paint/color.hpp"
 #include "testing_window.hpp"
 #include <memory>
 
@@ -20,29 +19,30 @@ class Factory;
 class TestingGLRenderer
 {
 public:
-    static std::unique_ptr<TestingGLRenderer> Make(
-        TestingWindow::RendererFlags);
-    static std::unique_ptr<TestingGLRenderer> MakePLS(
-        TestingWindow::RendererFlags = TestingWindow::RendererFlags::none);
+  static std::unique_ptr<TestingGLRenderer> Make(
+      const TestingWindow::BackendParams&);
 
-    virtual void init(void* getGLProcAddress) = 0;
-    virtual rive::Factory* factory() = 0;
-    virtual std::unique_ptr<rive::Renderer> reset(
-        int width,
-        int height,
-        uint32_t targetTextureID = 0) = 0;
-    virtual void beginFrame(const TestingWindow::FrameOptions&) = 0;
-    virtual void flush(int dpiScale = 1) = 0;
+  virtual void init(void* getGLProcAddress) = 0;
+  virtual rive::Factory* factory() = 0;
+  virtual std::unique_ptr<rive::Renderer> reset(
+      int width,
+      int height,
+      uint32_t targetTextureID = 0) = 0;
+  virtual TestingWindow::FrameMode frameMode(
+      const TestingWindow::FrameOptions&) const = 0;
+  virtual void beginFrame(const TestingWindow::FrameOptions&) = 0;
+  virtual void flush(int dpiScale = 1) = 0;
 
-    // For testing directly on RenderContext.
-    virtual rive::gpu::RenderContext* renderContext() const { return nullptr; }
-    virtual rive::gpu::RenderTarget* renderTarget() const { return nullptr; }
+  // For testing directly on RenderContext.
+  virtual rive::gpu::RenderContext* renderContext() const { return nullptr; }
+  virtual rive::gpu::RenderTarget* renderTarget() const { return nullptr; }
 
-    // For testing render pass breaks. Caller must call
-    // renderContext()->beginFrame() again.
-    virtual void flushPLSContext() {}
+  // For testing render pass breaks. Caller must call
+  // renderContext()->beginFrame() again.
+  virtual void flushPLSContext(rive::gpu::RenderTarget* offscreenRenderTarget)
+  {}
 
-    virtual ~TestingGLRenderer();
+  virtual ~TestingGLRenderer();
 };
 
 #endif

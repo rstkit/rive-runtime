@@ -1,175 +1,199 @@
 #include "rive/shapes/paint/dash_path.hpp"
 #include "rive/shapes/paint/dash.hpp"
 #include "rive/shapes/paint/stroke.hpp"
+#include "rive/math/path_measure.hpp"
 #include "rive/factory.hpp"
+#include <algorithm>
 
 using namespace rive;
 
-void PathDasher::invalidateSourcePath()
+#ifdef WITH_RIVE_EDITOR
+void DashPath::sortDashesForEditor()
 {
-    m_contours.clear();
-    invalidateDash();
+  auto byChildOrder = [](const Dash* a, const Dash* b) {
+    return a->childOrder().compareTo(b->childOrder()) < 0;
+  };
+  if (std::is_sorted(m_dashes.begin(), m_dashes.end(), byChildOrder))
+  {
+    return;
+  }
+  std::sort(m_dashes.begin(), m_dashes.end(), byChildOrder);
+  // A reorder after the effect has run leaves the cached dashed path
+  // on the old sequence.
+  invalidateDash();
+}
+#endif
+
+void DashEffectPath::invalidateEffect()
+{
+  m_isValid = false;
+  m_path.rewind();
 }
 
-void PathDasher::invalidateDash() { m_path.rewind(); }
-
-ShapePaintPath* PathDasher::dash(const RawPath* source,
-                                 Dash* offset,
-                                 Span<Dash*> dashes)
+void DashEffectPath::createPathMeasure(const RawPath* source)
 {
-    if (m_path.hasRenderPath())
-    {
-        // Previous result hasn't been invalidated, it's still good.
-        return &m_path;
-    }
-
-    m_path.rewind();
-    return applyDash(source, offset, dashes);
-}
-ShapePaintPath* PathDasher::applyDash(const RawPath* source,
-                                      Dash* offset,
-                                      Span<Dash*> dashes)
-{
-    if (m_contours.empty())
-    {
-        // 0.5f / 8.0f is a value that seems to look good on dashes with small
-        // gaps and scaled
-        ContourMeasureIter iter(source, 0.0625f);
-        while (auto meas = iter.next())
-        {
-            m_contours.push_back(meas);
-        }
-    }
-
-    // Make sure dashes have some length.
-    bool hasValidDash = false;
-    for (const rcp<ContourMeasure>& contour : m_contours)
-    {
-        for (auto dash : dashes)
-        {
-            if (dash->normalizedLength(contour->length()) > 0.0f)
-            {
-                hasValidDash = true;
-                break;
-            }
-        }
-        if (hasValidDash)
-        {
-            break;
-        }
-    }
-    if (hasValidDash)
-    {
-        int dashIndex = 0;
-        auto rawPath = m_path.mutableRawPath();
-        for (const rcp<ContourMeasure>& contour : m_contours)
-        {
-            float dashed = 0.0f;
-            float distance = offset->normalizedLength(contour->length());
-            bool draw = true;
-            while (dashed < contour->length())
-            {
-                const Dash* dash = dashes[dashIndex++ % dashes.size()];
-                float dashLength = dash->normalizedLength(contour->length());
-                if (dashLength > contour->length())
-                {
-                    dashLength = contour->length();
-                }
-                float endLength = distance + dashLength;
-                if (endLength > contour->length())
-                {
-                    endLength -= contour->length();
-                    if (draw)
-                    {
-                        if (distance < contour->length())
-                        {
-                            contour->getSegment(distance,
-                                                contour->length(),
-                                                rawPath,
-                                                true);
-                            contour->getSegment(0.0f,
-                                                endLength,
-                                                rawPath,
-                                                !contour->isClosed());
-                        }
-                        else
-                        {
-                            contour->getSegment(0.0f, endLength, rawPath, true);
-                        }
-                    }
-
-                    // Setup next step.
-                    distance = endLength - dashLength;
-                }
-                else if (draw)
-                {
-                    contour->getSegment(distance, endLength, rawPath, true);
-                }
-                distance += dashLength;
-                dashed += dashLength;
-                draw = !draw;
-            }
-        }
-    }
-    return &m_path;
+  m_pathMeasure = PathMeasure(source);
 }
 
-float PathDasher::pathLength() const
+void PathDasher::invalidateDash() {}
+
+ShapePaintPath* PathDasher::dash(
+    ShapePaintPath* destination,
+    const RawPath* source,
+    PathMeasure* pathMeasure,
+    Dash* offset,
+    Span<Dash*> dashes)
 {
-    float totalLength = 0.0f;
-    for (auto contour : m_contours)
+  if (destination->hasRenderPath())
+  {
+    // Previous result hasn't been invalidated, it's still good.
+    return destination;
+  }
+
+  destination->rewind();
+  return applyDash(destination, source, pathMeasure, offset, dashes);
+}
+// Skia gives up dashing a path at the same count.
+static constexpr float kMaxDashes = 1000000.0f;
+
+ShapePaintPath* PathDasher::applyDash(
+    ShapePaintPath* destination,
+    const RawPath* source,
+    PathMeasure* pathMeasure,
+    Dash* offset,
+    Span<Dash*> dashes)
+{
+  // Dashes need some length, and not so little that walking the path all
+  // but never ends. Past the limit they draw nothing.
+  // A dash is walked no longer than the path.
+  auto lengthOf = [pathMeasure](const Dash* dash) {
+    return std::min(
+        dash->normalizedLength(pathMeasure->length(), false),
+        pathMeasure->length());
+  };
+  float patternLength = 0.0f;
+  for (auto dash : dashes)
+  {
+    patternLength += lengthOf(dash);
+  }
+  if (patternLength > 0.0f &&
+      pathMeasure->length() / patternLength * dashes.size() <= kMaxDashes)
+  {
+    int dashIndex = 0;
+    auto rawPath = destination->mutableRawPath();
+    float dashed = 0.0f;
+    float distance = offset->normalizedLength(pathMeasure->length(), true);
+    bool draw = true;
+    while (dashed < pathMeasure->length())
     {
-        totalLength += contour->length();
+      const Dash* dash = dashes[dashIndex++ % dashes.size()];
+      float dashLength = lengthOf(dash);
+      float endLength = distance + dashLength;
+      if (endLength > pathMeasure->length())
+      {
+        endLength -= pathMeasure->length();
+        if (draw)
+        {
+          if (distance < pathMeasure->length())
+          {
+            pathMeasure
+                ->getSegment(distance, pathMeasure->length(), rawPath, true);
+            pathMeasure->getSegment(
+                0.0f,
+                endLength,
+                rawPath,
+                !pathMeasure->isClosed());
+          }
+          else
+          {
+            pathMeasure->getSegment(0.0f, endLength, rawPath, true);
+          }
+        }
+
+        // Setup next step.
+        distance = endLength - dashLength;
+      }
+      else if (draw)
+      {
+        pathMeasure->getSegment(distance, endLength, rawPath, true);
+      }
+      distance += dashLength;
+      dashed += dashLength;
+      draw = !draw;
     }
-    return totalLength;
+    // getSegment has its own precision guards, but a tiny dash can still
+    // land a segment on a single point.
+    rawPath->pruneEmptySegments();
+  }
+  return destination;
 }
 
 StatusCode DashPath::onAddedClean(CoreContext* context)
 {
-    if (!parent()->is<Stroke>())
-    {
-        return StatusCode::InvalidObject;
-    }
-    parent()->as<Stroke>()->addStrokeEffect(this);
+  auto effectsContainer = EffectsContainer::from(parent());
+  if (!effectsContainer)
+  {
+    return StatusCode::InvalidObject;
+  }
+  effectsContainer->addStrokeEffect(this);
 
-    m_dashes.clear();
-    for (auto child : children())
+  m_dashes.clear();
+  for (auto child : children())
+  {
+    if (child->is<Dash>())
     {
-        if (child->is<Dash>())
-        {
-            m_dashes.push_back(child->as<Dash>());
-        }
+      m_dashes.push_back(child->as<Dash>());
     }
-    return StatusCode::Ok;
+  }
+  return StatusCode::Ok;
 }
 
-void DashPath::invalidateEffect() { invalidateSourcePath(); }
+void DashPath::offsetChanged() { invalidateEffectFromLocal(); }
+void DashPath::offsetIsPercentageChanged() { invalidateEffectFromLocal(); }
 
-void DashPath::offsetChanged() { invalidateDash(); }
-void DashPath::offsetIsPercentageChanged() { invalidateDash(); }
-
-void DashPath::updateEffect(const ShapePaintPath* source)
+void DashPath::updateEffect(
+    PathProvider* pathProvider,
+    const ShapePaintPath* source,
+    const ShapePaint* shapePaint)
 {
-
-    if (m_path.hasRenderPath())
+  auto effectPathIt = m_effectPaths.find(pathProvider);
+  if (effectPathIt != m_effectPaths.end())
+  {
+    auto dashEffectPath = static_cast<DashEffectPath*>(effectPathIt->second);
+    auto path = dashEffectPath->path();
+    if (dashEffectPath->isValid())
     {
-        return;
+      return;
     }
-    m_path.rewind(source->isLocal());
-
-    Dash dashOffset(offset(), offsetIsPercentage());
-    applyDash(source->rawPath(), &dashOffset, m_dashes);
+    path->rewind(source->isLocal());
+    dashEffectPath->markValid();
+#ifdef TESTING
+    computeCount++;
+#endif
+    // Dash is not supported on fills so it will use the source as output
+    if (shapePaint->paintType() == ShapePaintType::fill)
+    {
+      path->addPath(source);
+    }
+    else
+    {
+      Dash dashOffset(offset(), offsetIsPercentage());
+      dashEffectPath->createPathMeasure(source->rawPath());
+      applyDash(
+          path,
+          source->rawPath(),
+          &dashEffectPath->pathMeasure(),
+          &dashOffset,
+          m_dashes);
+    }
+  }
 }
 
-ShapePaintPath* DashPath::effectPath() { return &m_path; }
+void DashPath::invalidateDash() { invalidateEffectFromLocal(); }
 
-void DashPath::invalidateDash()
+EffectsContainer* DashPath::parentPaint()
 {
-    PathDasher::invalidateDash();
-    if (parent() != nullptr)
-    {
-        auto stroke = parent()->as<Stroke>();
-        stroke->parent()->addDirt(ComponentDirt::Paint);
-        stroke->invalidateRendering();
-    }
+  return EffectsContainer::from(parent());
 }
+
+EffectPath* DashPath::createEffectPath() { return new DashEffectPath(); }

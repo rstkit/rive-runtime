@@ -37,6 +37,8 @@
 #define YGDisplay rive_YGDisplay
 #define YGJustify rive_YGJustify
 #define YGLayoutNodeInternal rive_YGLayoutNodeInternal
+#define YGProbeSavesMark rive_YGProbeSavesMark
+#define YGProbeSavesRestore rive_YGProbeSavesRestore
 #define YGConfigGetDefault rive_YGConfigGetDefault
 #define YGBaseline rive_YGBaseline
 #define YGDefaultLog rive_YGDefaultLog
@@ -45,6 +47,7 @@
 #define YGNodelayoutImpl rive_YGNodelayoutImpl
 #define YGJustifyMainAxis rive_YGJustifyMainAxis
 #define YGCollectFlexItemsRowValues rive_YGCollectFlexItemsRowValues
+#define YGLineChildren rive_YGLineChildren
 #define YGMeasureModeName rive_YGMeasureModeName
 #define YGIsBaselineLayout rive_YGIsBaselineLayout
 #define YGRoundToPixelGrid rive_YGRoundToPixelGrid
@@ -78,6 +81,7 @@
 // _YG*
 #define YGNodeClone rive_YGNodeClone
 #define YGAlignToString rive_YGAlignToString
+#define YGAspectRatioAxisToString rive_YGAspectRatioAxisToString
 #define YGDimensionToString rive_YGDimensionToString
 #define YGDirectionToString rive_YGDirectionToString
 #define YGDisplayToString rive_YGDisplayToString
@@ -108,6 +112,8 @@
 #define YGConfigGetErrata rive_YGConfigGetErrata
 #define YGConfigGetInstanceCount rive_YGConfigGetInstanceCount
 #define YGConfigGetPointScaleFactor rive_YGConfigGetPointScaleFactor
+#define YGConfigIsMeasuringMinContent rive_YGConfigIsMeasuringMinContent
+#define YGNodeSetGridVirtualContributions rive_YGNodeSetGridVirtualContributions
 #define YGConfigGetUseLegacyStretchBehaviour rive_YGConfigGetUseLegacyStretchBehaviour
 #define YGConfigGetUseWebDefaults rive_YGConfigGetUseWebDefaults
 #define YGConfigIsExperimentalFeatureEnabled rive_YGConfigIsExperimentalFeatureEnabled
@@ -201,6 +207,8 @@
 #define YGNodeStyleSetAlignItems rive_YGNodeStyleSetAlignItems
 #define YGNodeStyleSetAlignSelf rive_YGNodeStyleSetAlignSelf
 #define YGNodeStyleSetAspectRatio rive_YGNodeStyleSetAspectRatio
+#define YGNodeStyleSetAspectRatioAxis rive_YGNodeStyleSetAspectRatioAxis
+#define YGNodeStyleGetAspectRatioAxis rive_YGNodeStyleGetAspectRatioAxis
 #define YGNodeStyleSetBorder rive_YGNodeStyleSetBorder
 #define YGNodeStyleSetDirection rive_YGNodeStyleSetDirection
 #define YGNodeStyleSetDisplay rive_YGNodeStyleSetDisplay

@@ -8,28 +8,33 @@ using namespace rive;
 
 BlendState1DViewModel::~BlendState1DViewModel()
 {
-    if (m_bindableProperty != nullptr)
-    {
-        delete m_bindableProperty;
-        m_bindableProperty = nullptr;
-    }
+  if (m_bindableProperty != nullptr)
+  {
+    delete m_bindableProperty;
+    m_bindableProperty = nullptr;
+  }
 }
 
 StatusCode BlendState1DViewModel::import(ImportStack& importStack)
 {
-    auto stateMachineImporter =
-        importStack.latest<StateMachineImporter>(StateMachine::typeKey);
-    if (stateMachineImporter == nullptr)
-    {
-        return StatusCode::MissingObject;
-    }
-    auto bindablePropertyImporter =
-        importStack.latest<BindablePropertyImporter>(
-            BindablePropertyBase::typeKey);
-    if (bindablePropertyImporter == nullptr)
-    {
-        return StatusCode::MissingObject;
-    }
+  auto stateMachineImporter = importStack.latest<StateMachineImporter>(
+      StateMachine::typeKey);
+  if (stateMachineImporter == nullptr)
+  {
+    return StatusCode::MissingObject;
+  }
+  auto bindablePropertyImporter = importStack.latest<BindablePropertyImporter>(
+      BindablePropertyBase::typeKey);
+  if (bindablePropertyImporter == nullptr)
+  {
+    return StatusCode::MissingObject;
+  }
+  // Taken last: were this discarded it would free the property under the
+  // data bind that targets it.
+  StatusCode code = Super::import(importStack);
+  if (code == StatusCode::Ok)
+  {
     m_bindableProperty = bindablePropertyImporter->bindableProperty();
-    return Super::import(importStack);
+  }
+  return code;
 }

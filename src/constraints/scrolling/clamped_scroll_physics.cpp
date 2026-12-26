@@ -5,20 +5,31 @@ using namespace rive;
 
 Vec2D ClampedScrollPhysics::advance(float elapsedSeconds)
 {
-    stop();
-    return m_value;
+  stop();
+  return m_value;
 }
 
-void ClampedScrollPhysics::run(Vec2D range,
-                               Vec2D value,
-                               std::vector<Vec2D> snappingPoints)
+void ClampedScrollPhysics::run(
+    Vec2D rangeMin,
+    Vec2D rangeMax,
+    Vec2D value,
+    std::vector<Vec2D> snappingPoints,
+    Vec2D contentSize,
+    Vec2D viewportSize)
 {
-    ScrollPhysics::run(range, value, snappingPoints);
-    m_value = clamp(range, value);
+  ScrollPhysics::run(
+      rangeMin,
+      rangeMax,
+      value,
+      snappingPoints,
+      contentSize,
+      viewportSize);
+  m_value = clamp(rangeMin, rangeMax, value);
 }
 
-Vec2D ClampedScrollPhysics::clamp(Vec2D range, Vec2D value)
+Vec2D ClampedScrollPhysics::clamp(Vec2D rangeMin, Vec2D rangeMax, Vec2D value)
 {
-    return Vec2D(math::clamp(value.x, range.x, 0),
-                 math::clamp(value.y, range.y, 0));
+  return Vec2D(
+      math::clamp(value.x, rangeMin.x, rangeMax.x),
+      math::clamp(value.y, rangeMin.y, rangeMax.y));
 }

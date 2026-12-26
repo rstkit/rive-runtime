@@ -2,430 +2,393 @@
  * Copyright 2023 Rive
  */
 
-#include "draw_shader_vulkan.hpp"
-
-#include "rive/renderer/vulkan/vkutil.hpp"
 #include "rive/renderer/vulkan/vulkan_context.hpp"
-#include "shaders/constants.glsl"
+#include "draw_shader_vulkan.hpp"
+#include "vulkan_shaders.hpp"
 
 namespace rive::gpu
 {
-namespace spirv_embedded
+DrawShaderVulkan::DrawShaderVulkan(
+    Type type,
+    VulkanContext* vk,
+    DrawType drawType,
+    ShaderFeatures shaderFeatures,
+    InterlockMode interlockMode,
+    ShaderMiscFlags shaderMiscFlags)
+    : m_vk(ref_rcp(vk))
 {
-// Draw setup shaders.
-#include "generated/shaders/spirv/color_ramp.vert.h"
-#include "generated/shaders/spirv/color_ramp.frag.h"
-#include "generated/shaders/spirv/tessellate.vert.h"
-#include "generated/shaders/spirv/tessellate.frag.h"
-#include "generated/shaders/spirv/render_atlas.vert.h"
-#include "generated/shaders/spirv/render_atlas_fill.frag.h"
-#include "generated/shaders/spirv/render_atlas_stroke.frag.h"
+  VkShaderModuleCreateInfo createInfo = {
+      .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
 
-// InterlockMode::rasterOrdering shaders.
-#include "generated/shaders/spirv/draw_path.vert.h"
-#include "generated/shaders/spirv/draw_path.frag.h"
-#include "generated/shaders/spirv/draw_interior_triangles.vert.h"
-#include "generated/shaders/spirv/draw_interior_triangles.frag.h"
-#include "generated/shaders/spirv/draw_atlas_blit.vert.h"
-#include "generated/shaders/spirv/draw_atlas_blit.frag.h"
-#include "generated/shaders/spirv/draw_image_mesh.vert.h"
-#include "generated/shaders/spirv/draw_image_mesh.frag.h"
+  const bool fixedFunctionColorOutput = enums::is_flag_set(
+      shaderMiscFlags,
+      gpu::ShaderMiscFlags::fixedFunctionColorOutput);
+  const bool msaaDstRead = enums::is_flag_set(
+      shaderMiscFlags,
+      gpu::ShaderMiscFlags::msaaDstRead);
+  // fixedFunctionColorOutput does no dstRead, by definition.
+  assert(!msaaDstRead || !fixedFunctionColorOutput);
 
-// InterlockMode::atomics shaders.
-#include "generated/shaders/spirv/atomic_draw_path.vert.h"
-#include "generated/shaders/spirv/atomic_draw_path.frag.h"
-#include "generated/shaders/spirv/atomic_draw_path.fixedcolor_frag.h"
-#include "generated/shaders/spirv/atomic_draw_interior_triangles.vert.h"
-#include "generated/shaders/spirv/atomic_draw_interior_triangles.frag.h"
-#include "generated/shaders/spirv/atomic_draw_interior_triangles.fixedcolor_frag.h"
-#include "generated/shaders/spirv/atomic_draw_atlas_blit.vert.h"
-#include "generated/shaders/spirv/atomic_draw_atlas_blit.frag.h"
-#include "generated/shaders/spirv/atomic_draw_atlas_blit.fixedcolor_frag.h"
-#include "generated/shaders/spirv/atomic_draw_image_rect.vert.h"
-#include "generated/shaders/spirv/atomic_draw_image_rect.frag.h"
-#include "generated/shaders/spirv/atomic_draw_image_rect.fixedcolor_frag.h"
-#include "generated/shaders/spirv/atomic_draw_image_mesh.vert.h"
-#include "generated/shaders/spirv/atomic_draw_image_mesh.frag.h"
-#include "generated/shaders/spirv/atomic_draw_image_mesh.fixedcolor_frag.h"
-#include "generated/shaders/spirv/atomic_resolve.vert.h"
-#include "generated/shaders/spirv/atomic_resolve.frag.h"
-#include "generated/shaders/spirv/atomic_resolve.fixedcolor_frag.h"
-#include "generated/shaders/spirv/atomic_resolve_coalesced.vert.h"
-#include "generated/shaders/spirv/atomic_resolve_coalesced.frag.h"
+  // Exclude clipReset from the color-output assertion because its shader
+  // only updates stencil and requires neither fixed-function color output
+  // nor advanced blending.
+  if (type == Type::fragment && interlockMode == InterlockMode::depthStencil &&
+      drawType != DrawType::renderPassInitialize &&
+      drawType != DrawType::renderPassResolve &&
+      drawType != DrawType::clipReset)
+  {
+    // Fixed function color output and advanced blend are mutually exclusive
+    // and one must be set for ordinary depthStencil color draws.
+    assert(
+        fixedFunctionColorOutput !=
+        bool(shaderFeatures & ShaderFeatures::ENABLE_ADVANCED_BLEND));
+  }
 
-// InterlockMode::clockwiseAtomic shaders.
-#include "generated/shaders/spirv/draw_clockwise_path.vert.h"
-#include "generated/shaders/spirv/draw_clockwise_path.frag.h"
-#include "generated/shaders/spirv/draw_clockwise_interior_triangles.vert.h"
-#include "generated/shaders/spirv/draw_clockwise_interior_triangles.frag.h"
-#include "generated/shaders/spirv/draw_clockwise_atlas_blit.vert.h"
-#include "generated/shaders/spirv/draw_clockwise_atlas_blit.frag.h"
-#include "generated/shaders/spirv/draw_clockwise_image_mesh.vert.h"
-#include "generated/shaders/spirv/draw_clockwise_image_mesh.frag.h"
-}; // namespace spirv_embedded
+  Span<const uint32_t> vertCode;
+  Span<const uint32_t> fragCode;
 
-namespace spirv
-{
-rive::Span<const uint32_t> color_ramp_vert =
-    rive::make_span(spirv_embedded::color_ramp_vert);
-rive::Span<const uint32_t> color_ramp_frag =
-    rive::make_span(spirv_embedded::color_ramp_frag);
-rive::Span<const uint32_t> tessellate_vert =
-    rive::make_span(spirv_embedded::tessellate_vert);
-rive::Span<const uint32_t> tessellate_frag =
-    rive::make_span(spirv_embedded::tessellate_frag);
-rive::Span<const uint32_t> render_atlas_vert =
-    rive::make_span(spirv_embedded::render_atlas_vert);
-rive::Span<const uint32_t> render_atlas_fill_frag =
-    rive::make_span(spirv_embedded::render_atlas_fill_frag);
-rive::Span<const uint32_t> render_atlas_stroke_frag =
-    rive::make_span(spirv_embedded::render_atlas_stroke_frag);
-rive::Span<const uint32_t> draw_path_vert =
-    rive::make_span(spirv_embedded::draw_path_vert);
-rive::Span<const uint32_t> draw_path_frag =
-    rive::make_span(spirv_embedded::draw_path_frag);
-rive::Span<const uint32_t> draw_interior_triangles_vert =
-    rive::make_span(spirv_embedded::draw_interior_triangles_vert);
-rive::Span<const uint32_t> draw_interior_triangles_frag =
-    rive::make_span(spirv_embedded::draw_interior_triangles_frag);
-rive::Span<const uint32_t> draw_atlas_blit_vert =
-    rive::make_span(spirv_embedded::draw_atlas_blit_vert);
-rive::Span<const uint32_t> draw_atlas_blit_frag =
-    rive::make_span(spirv_embedded::draw_atlas_blit_frag);
-rive::Span<const uint32_t> draw_image_mesh_vert =
-    rive::make_span(spirv_embedded::draw_image_mesh_vert);
-rive::Span<const uint32_t> draw_image_mesh_frag =
-    rive::make_span(spirv_embedded::draw_image_mesh_frag);
-rive::Span<const uint32_t> atomic_draw_path_vert =
-    rive::make_span(spirv_embedded::atomic_draw_path_vert);
-rive::Span<const uint32_t> atomic_draw_path_frag =
-    rive::make_span(spirv_embedded::atomic_draw_path_frag);
-rive::Span<const uint32_t> atomic_draw_path_fixedcolor_frag = rive::make_span(
-    spirv_embedded::atomic_draw_path_fixedcolor_frag,
-    std::size(spirv_embedded::atomic_draw_path_fixedcolor_frag));
-rive::Span<const uint32_t> atomic_draw_interior_triangles_vert =
-    rive::make_span(spirv_embedded::atomic_draw_interior_triangles_vert);
-rive::Span<const uint32_t> atomic_draw_interior_triangles_frag =
-    rive::make_span(spirv_embedded::atomic_draw_interior_triangles_frag);
-rive::Span<const uint32_t> atomic_draw_interior_triangles_fixedcolor_frag =
-    rive::make_span(
-        spirv_embedded::atomic_draw_interior_triangles_fixedcolor_frag);
-rive::Span<const uint32_t> atomic_draw_atlas_blit_vert =
-    rive::make_span(spirv_embedded::atomic_draw_atlas_blit_vert);
-rive::Span<const uint32_t> atomic_draw_atlas_blit_frag =
-    rive::make_span(spirv_embedded::atomic_draw_atlas_blit_frag);
-rive::Span<const uint32_t> atomic_draw_atlas_blit_fixedcolor_frag =
-    rive::make_span(spirv_embedded::atomic_draw_atlas_blit_fixedcolor_frag);
-rive::Span<const uint32_t> atomic_draw_image_rect_vert =
-    rive::make_span(spirv_embedded::atomic_draw_image_rect_vert);
-rive::Span<const uint32_t> atomic_draw_image_rect_frag =
-    rive::make_span(spirv_embedded::atomic_draw_image_rect_frag);
-rive::Span<const uint32_t> atomic_draw_image_rect_fixedcolor_frag =
-    rive::make_span(spirv_embedded::atomic_draw_image_rect_fixedcolor_frag);
-rive::Span<const uint32_t> atomic_draw_image_mesh_vert =
-    rive::make_span(spirv_embedded::atomic_draw_image_mesh_vert);
-rive::Span<const uint32_t> atomic_draw_image_mesh_frag =
-    rive::make_span(spirv_embedded::atomic_draw_image_mesh_frag);
-rive::Span<const uint32_t> atomic_draw_image_mesh_fixedcolor_frag =
-    rive::make_span(spirv_embedded::atomic_draw_image_mesh_fixedcolor_frag);
-rive::Span<const uint32_t> atomic_resolve_vert =
-    rive::make_span(spirv_embedded::atomic_resolve_vert);
-rive::Span<const uint32_t> atomic_resolve_frag =
-    rive::make_span(spirv_embedded::atomic_resolve_frag);
-rive::Span<const uint32_t> atomic_resolve_fixedcolor_frag =
-    rive::make_span(spirv_embedded::atomic_resolve_fixedcolor_frag,
-                    std::size(spirv_embedded::atomic_resolve_fixedcolor_frag));
-rive::Span<const uint32_t> atomic_resolve_coalesced_vert =
-    rive::make_span(spirv_embedded::atomic_resolve_coalesced_vert);
-rive::Span<const uint32_t> atomic_resolve_coalesced_frag =
-    rive::make_span(spirv_embedded::atomic_resolve_coalesced_frag);
-rive::Span<const uint32_t> draw_clockwise_path_vert =
-    rive::make_span(spirv_embedded::draw_clockwise_path_vert);
-rive::Span<const uint32_t> draw_clockwise_path_frag =
-    rive::make_span(spirv_embedded::draw_clockwise_path_frag);
-rive::Span<const uint32_t> draw_clockwise_interior_triangles_vert =
-    rive::make_span(spirv_embedded::draw_clockwise_interior_triangles_vert);
-rive::Span<const uint32_t> draw_clockwise_interior_triangles_frag =
-    rive::make_span(spirv_embedded::draw_clockwise_interior_triangles_frag);
-rive::Span<const uint32_t> draw_clockwise_atlas_blit_vert =
-    rive::make_span(spirv_embedded::draw_clockwise_atlas_blit_vert);
-rive::Span<const uint32_t> draw_clockwise_atlas_blit_frag =
-    rive::make_span(spirv_embedded::draw_clockwise_atlas_blit_frag);
-rive::Span<const uint32_t> draw_clockwise_image_mesh_vert =
-    rive::make_span(spirv_embedded::draw_clockwise_image_mesh_vert);
-rive::Span<const uint32_t> draw_clockwise_image_mesh_frag =
-    rive::make_span(spirv_embedded::draw_clockwise_image_mesh_frag);
-
-void hotload_shaders(rive::Span<const uint32_t> spirvData)
-{
-    size_t spirvIndex = 0;
-    auto readNextBytecodeSpan = [spirvData,
-                                 &spirvIndex]() -> rive::Span<const uint32_t> {
-        size_t insnCount = spirvData[spirvIndex++];
-        const uint32_t* insnData = spirvData.data() + spirvIndex;
-        spirvIndex += insnCount;
-        return rive::make_span(insnData, insnCount);
-    };
-
-    spirv::color_ramp_vert = readNextBytecodeSpan();
-    spirv::color_ramp_frag = readNextBytecodeSpan();
-    spirv::tessellate_vert = readNextBytecodeSpan();
-    spirv::tessellate_frag = readNextBytecodeSpan();
-    spirv::render_atlas_vert = readNextBytecodeSpan();
-    spirv::render_atlas_fill_frag = readNextBytecodeSpan();
-    spirv::render_atlas_stroke_frag = readNextBytecodeSpan();
-    spirv::draw_path_vert = readNextBytecodeSpan();
-    spirv::draw_path_frag = readNextBytecodeSpan();
-    spirv::draw_interior_triangles_vert = readNextBytecodeSpan();
-    spirv::draw_interior_triangles_frag = readNextBytecodeSpan();
-    spirv::draw_atlas_blit_vert = readNextBytecodeSpan();
-    spirv::draw_atlas_blit_frag = readNextBytecodeSpan();
-    spirv::draw_image_mesh_vert = readNextBytecodeSpan();
-    spirv::draw_image_mesh_frag = readNextBytecodeSpan();
-    spirv::atomic_draw_path_vert = readNextBytecodeSpan();
-    spirv::atomic_draw_path_frag = readNextBytecodeSpan();
-    spirv::atomic_draw_path_fixedcolor_frag = readNextBytecodeSpan();
-    spirv::atomic_draw_interior_triangles_vert = readNextBytecodeSpan();
-    spirv::atomic_draw_interior_triangles_frag = readNextBytecodeSpan();
-    spirv::atomic_draw_interior_triangles_fixedcolor_frag =
-        readNextBytecodeSpan();
-    spirv::atomic_draw_atlas_blit_vert = readNextBytecodeSpan();
-    spirv::atomic_draw_atlas_blit_frag = readNextBytecodeSpan();
-    spirv::atomic_draw_atlas_blit_fixedcolor_frag = readNextBytecodeSpan();
-    spirv::atomic_draw_image_rect_vert = readNextBytecodeSpan();
-    spirv::atomic_draw_image_rect_frag = readNextBytecodeSpan();
-    spirv::atomic_draw_image_rect_fixedcolor_frag = readNextBytecodeSpan();
-    spirv::atomic_draw_image_mesh_vert = readNextBytecodeSpan();
-    spirv::atomic_draw_image_mesh_frag = readNextBytecodeSpan();
-    spirv::atomic_draw_image_mesh_fixedcolor_frag = readNextBytecodeSpan();
-    spirv::atomic_resolve_vert = readNextBytecodeSpan();
-    spirv::atomic_resolve_frag = readNextBytecodeSpan();
-    spirv::atomic_resolve_fixedcolor_frag = readNextBytecodeSpan();
-    spirv::atomic_resolve_coalesced_vert = readNextBytecodeSpan();
-    spirv::atomic_resolve_coalesced_frag = readNextBytecodeSpan();
-    spirv::draw_clockwise_path_vert = readNextBytecodeSpan();
-    spirv::draw_clockwise_path_frag = readNextBytecodeSpan();
-    spirv::draw_clockwise_interior_triangles_vert = readNextBytecodeSpan();
-    spirv::draw_clockwise_interior_triangles_frag = readNextBytecodeSpan();
-    spirv::draw_clockwise_atlas_blit_vert = readNextBytecodeSpan();
-    spirv::draw_clockwise_atlas_blit_frag = readNextBytecodeSpan();
-    spirv::draw_clockwise_image_mesh_vert = readNextBytecodeSpan();
-    spirv::draw_clockwise_image_mesh_frag = readNextBytecodeSpan();
-}
-}; // namespace spirv
-
-DrawShaderVulkan::DrawShaderVulkan(VulkanContext* vk,
-                                   gpu::DrawType drawType,
-                                   gpu::InterlockMode interlockMode,
-                                   gpu::ShaderFeatures shaderFeatures,
-                                   gpu::ShaderMiscFlags shaderMiscFlags) :
-    m_vk(ref_rcp(vk))
-{
-    VkShaderModuleCreateInfo vsInfo = {
-        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-    VkShaderModuleCreateInfo fsInfo = {
-        .sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO};
-
-    if (interlockMode == gpu::InterlockMode::rasterOrdering)
+  switch (interlockMode)
+  {
+    case gpu::InterlockMode::rasterOrdering:
     {
-        switch (drawType)
-        {
-            case DrawType::midpointFanPatches:
-            case DrawType::midpointFanCenterAAPatches:
-            case DrawType::outerCurvePatches:
-                vkutil::set_shader_code(vsInfo, spirv::draw_path_vert);
-                vkutil::set_shader_code(fsInfo, spirv::draw_path_frag);
-                break;
+      switch (drawType)
+      {
+        case DrawType::midpointFanPatches:
+        case DrawType::midpointFanCenterAAPatches:
+        case DrawType::outerCurvePatches:
+          vertCode = spirv::draw_path_vert;
+          fragCode = spirv::draw_path_frag;
+          break;
 
-            case DrawType::interiorTriangulation:
-                vkutil::set_shader_code(vsInfo,
-                                        spirv::draw_interior_triangles_vert);
-                vkutil::set_shader_code(fsInfo,
-                                        spirv::draw_interior_triangles_frag);
-                break;
+        case DrawType::interiorTriangulation:
+          vertCode = spirv::draw_interior_triangles_vert;
+          fragCode = spirv::draw_interior_triangles_frag;
+          break;
 
-            case DrawType::atlasBlit:
-                vkutil::set_shader_code(vsInfo, spirv::draw_atlas_blit_vert);
-                vkutil::set_shader_code(fsInfo, spirv::draw_atlas_blit_frag);
-                break;
+        case DrawType::featherAtlasBlit:
+          vertCode = spirv::draw_atlas_blit_vert;
+          fragCode = spirv::draw_atlas_blit_frag;
+          break;
 
-            case DrawType::imageMesh:
-                vkutil::set_shader_code(vsInfo, spirv::draw_image_mesh_vert);
-                vkutil::set_shader_code(fsInfo, spirv::draw_image_mesh_frag);
-                break;
+        case DrawType::imageMesh:
+          vertCode = spirv::draw_image_mesh_vert;
+          fragCode = spirv::draw_image_mesh_frag;
+          break;
 
-            case DrawType::imageRect:
-            case DrawType::atomicResolve:
-            case DrawType::atomicInitialize:
-            case DrawType::msaaStrokes:
-            case DrawType::msaaMidpointFanBorrowedCoverage:
-            case DrawType::msaaMidpointFans:
-            case DrawType::msaaMidpointFanStencilReset:
-            case DrawType::msaaMidpointFanPathsStencil:
-            case DrawType::msaaMidpointFanPathsCover:
-            case DrawType::msaaOuterCubics:
-            case DrawType::msaaStencilClipReset:
-                RIVE_UNREACHABLE();
-        }
-    }
-    else if (interlockMode == gpu::InterlockMode::atomics)
-    {
-        assert(interlockMode == gpu::InterlockMode::atomics);
-        bool fixedFunctionColorOutput =
-            shaderMiscFlags & gpu::ShaderMiscFlags::fixedFunctionColorOutput;
-        switch (drawType)
-        {
-            case DrawType::midpointFanPatches:
-            case DrawType::midpointFanCenterAAPatches:
-            case DrawType::outerCurvePatches:
-                vkutil::set_shader_code(vsInfo, spirv::atomic_draw_path_vert);
-                vkutil::set_shader_code_if_then_else(
-                    fsInfo,
-                    fixedFunctionColorOutput,
-                    spirv::atomic_draw_path_fixedcolor_frag,
-                    spirv::atomic_draw_path_frag);
-                break;
+        case DrawType::renderPassResolve:
+          vertCode = spirv::draw_fullscreen_quad_vert;
+          fragCode = spirv::draw_input_attachment_frag;
+          break;
 
-            case DrawType::interiorTriangulation:
-                vkutil::set_shader_code(
-                    vsInfo,
-                    spirv::atomic_draw_interior_triangles_vert);
-                vkutil::set_shader_code_if_then_else(
-                    fsInfo,
-                    fixedFunctionColorOutput,
-                    spirv::atomic_draw_interior_triangles_fixedcolor_frag,
-                    spirv::atomic_draw_interior_triangles_frag);
-                break;
-
-            case DrawType::atlasBlit:
-                vkutil::set_shader_code(vsInfo,
-                                        spirv::atomic_draw_atlas_blit_vert);
-                vkutil::set_shader_code_if_then_else(
-                    fsInfo,
-                    fixedFunctionColorOutput,
-                    spirv::atomic_draw_atlas_blit_fixedcolor_frag,
-                    spirv::atomic_draw_atlas_blit_frag);
-                break;
-
-            case DrawType::imageRect:
-                vkutil::set_shader_code(vsInfo,
-                                        spirv::atomic_draw_image_rect_vert);
-                vkutil::set_shader_code_if_then_else(
-                    fsInfo,
-                    fixedFunctionColorOutput,
-                    spirv::atomic_draw_image_rect_fixedcolor_frag,
-                    spirv::atomic_draw_image_rect_frag);
-                break;
-
-            case DrawType::imageMesh:
-                vkutil::set_shader_code(vsInfo,
-                                        spirv::atomic_draw_image_mesh_vert);
-                vkutil::set_shader_code_if_then_else(
-                    fsInfo,
-                    fixedFunctionColorOutput,
-                    spirv::atomic_draw_image_mesh_fixedcolor_frag,
-                    spirv::atomic_draw_image_mesh_frag);
-                break;
-
-            case DrawType::atomicResolve:
-                if (shaderMiscFlags &
-                    gpu::ShaderMiscFlags::coalescedResolveAndTransfer)
-                {
-                    vkutil::set_shader_code(
-                        vsInfo,
-                        spirv::atomic_resolve_coalesced_vert);
-                    vkutil::set_shader_code(
-                        fsInfo,
-                        spirv::atomic_resolve_coalesced_frag);
-                }
-                else
-                {
-                    vkutil::set_shader_code(vsInfo, spirv::atomic_resolve_vert);
-                    vkutil::set_shader_code_if_then_else(
-                        fsInfo,
-                        fixedFunctionColorOutput,
-                        spirv::atomic_resolve_fixedcolor_frag,
-                        spirv::atomic_resolve_frag);
-                }
-                break;
-
-            case DrawType::atomicInitialize:
-            case DrawType::msaaStrokes:
-            case DrawType::msaaMidpointFanBorrowedCoverage:
-            case DrawType::msaaMidpointFans:
-            case DrawType::msaaMidpointFanStencilReset:
-            case DrawType::msaaMidpointFanPathsStencil:
-            case DrawType::msaaMidpointFanPathsCover:
-            case DrawType::msaaOuterCubics:
-            case DrawType::msaaStencilClipReset:
-                RIVE_UNREACHABLE();
-        }
-    }
-    else
-    {
-        assert(interlockMode == gpu::InterlockMode::clockwiseAtomic);
-        switch (drawType)
-        {
-            case DrawType::midpointFanPatches:
-            case DrawType::midpointFanCenterAAPatches:
-            case DrawType::outerCurvePatches:
-                vkutil::set_shader_code(vsInfo,
-                                        spirv::draw_clockwise_path_vert);
-                vkutil::set_shader_code(fsInfo,
-                                        spirv::draw_clockwise_path_frag);
-                break;
-
-            case DrawType::interiorTriangulation:
-                vkutil::set_shader_code(
-                    vsInfo,
-                    spirv::draw_clockwise_interior_triangles_vert);
-                vkutil::set_shader_code(
-                    fsInfo,
-                    spirv::draw_clockwise_interior_triangles_frag);
-                break;
-
-            case DrawType::atlasBlit:
-                vkutil::set_shader_code(vsInfo,
-                                        spirv::draw_clockwise_atlas_blit_vert);
-                vkutil::set_shader_code(fsInfo,
-                                        spirv::draw_clockwise_atlas_blit_frag);
-                break;
-
-            case DrawType::imageMesh:
-                vkutil::set_shader_code(vsInfo,
-                                        spirv::draw_clockwise_image_mesh_vert);
-                vkutil::set_shader_code(fsInfo,
-                                        spirv::draw_clockwise_image_mesh_frag);
-                break;
-
-            case DrawType::imageRect:
-            case DrawType::atomicResolve:
-            case DrawType::atomicInitialize:
-            case DrawType::msaaStrokes:
-            case DrawType::msaaMidpointFanBorrowedCoverage:
-            case DrawType::msaaMidpointFans:
-            case DrawType::msaaMidpointFanStencilReset:
-            case DrawType::msaaMidpointFanPathsStencil:
-            case DrawType::msaaMidpointFanPathsCover:
-            case DrawType::msaaOuterCubics:
-            case DrawType::msaaStencilClipReset:
-                RIVE_UNREACHABLE();
-        }
+        case DrawType::imageRect:
+        case DrawType::stencilMidpointFanBorrowedCoverage:
+        case DrawType::stencilDynamicMidpointFans:
+        case DrawType::stencilDynamicOuterCubics:
+        case DrawType::stencilMidpointFans:
+        case DrawType::stencilMidpointFanReset:
+        case DrawType::stencilMidpointFanWinding:
+        case DrawType::stencilMidpointFanCover:
+        case DrawType::stencilOuterCubicBorrowedCoverage:
+        case DrawType::stencilOuterCubicReset:
+        case DrawType::stencilOuterCubicWinding:
+        case DrawType::stencilOuterCubicCover:
+        case DrawType::stencilOuterCubics:
+        case DrawType::clipReset:
+        case DrawType::renderPassInitialize:
+        case DrawType::depthStrokes:
+        case DrawType::depthAAStrokes:
+          RIVE_UNREACHABLE();
+      }
+      break;
     }
 
-    VK_CHECK(m_vk->CreateShaderModule(m_vk->device,
-                                      &vsInfo,
-                                      nullptr,
-                                      &m_vertexModule));
-    VK_CHECK(m_vk->CreateShaderModule(m_vk->device,
-                                      &fsInfo,
-                                      nullptr,
-                                      &m_fragmentModule));
+    case gpu::InterlockMode::atomics:
+    {
+#ifdef WITH_VULKAN_ATOMICS
+      switch (drawType)
+      {
+        case DrawType::midpointFanPatches:
+        case DrawType::midpointFanCenterAAPatches:
+        case DrawType::outerCurvePatches:
+          vertCode = spirv::atomic_draw_path_vert;
+          fragCode = fixedFunctionColorOutput
+                         ? spirv::atomic_draw_path_fixedcolor_frag
+                         : spirv::atomic_draw_path_frag;
+          break;
+
+        case DrawType::interiorTriangulation:
+          vertCode = spirv::atomic_draw_interior_triangles_vert;
+          fragCode = fixedFunctionColorOutput
+                         ? spirv::atomic_draw_interior_triangles_fixedcolor_frag
+                         : spirv::atomic_draw_interior_triangles_frag;
+          break;
+
+        case DrawType::featherAtlasBlit:
+          vertCode = spirv::atomic_draw_atlas_blit_vert;
+          fragCode = fixedFunctionColorOutput
+                         ? spirv::atomic_draw_atlas_blit_fixedcolor_frag
+                         : spirv::atomic_draw_atlas_blit_frag;
+          break;
+
+        case DrawType::imageRect:
+          vertCode = spirv::atomic_draw_image_rect_vert;
+          fragCode = fixedFunctionColorOutput
+                         ? spirv::atomic_draw_image_rect_fixedcolor_frag
+                         : spirv::atomic_draw_image_rect_frag;
+          break;
+
+        case DrawType::imageMesh:
+          vertCode = spirv::atomic_draw_image_mesh_vert;
+          fragCode = fixedFunctionColorOutput
+                         ? spirv::atomic_draw_image_mesh_fixedcolor_frag
+                         : spirv::atomic_draw_image_mesh_frag;
+          break;
+
+        case DrawType::renderPassResolve:
+          if (enums::is_flag_set(
+                  shaderMiscFlags,
+                  gpu::ShaderMiscFlags::coalescedResolveAndTransfer))
+          {
+            vertCode = spirv::atomic_resolve_coalesced_vert;
+            fragCode = spirv::atomic_resolve_coalesced_frag;
+          }
+          else
+          {
+            vertCode = spirv::atomic_resolve_vert;
+            fragCode = fixedFunctionColorOutput
+                           ? spirv::atomic_resolve_fixedcolor_frag
+                           : spirv::atomic_resolve_frag;
+          }
+          break;
+
+        case DrawType::stencilMidpointFanBorrowedCoverage:
+        case DrawType::stencilDynamicMidpointFans:
+        case DrawType::stencilDynamicOuterCubics:
+        case DrawType::stencilMidpointFans:
+        case DrawType::stencilMidpointFanReset:
+        case DrawType::stencilMidpointFanWinding:
+        case DrawType::stencilMidpointFanCover:
+        case DrawType::stencilOuterCubicBorrowedCoverage:
+        case DrawType::stencilOuterCubicReset:
+        case DrawType::stencilOuterCubicWinding:
+        case DrawType::stencilOuterCubicCover:
+        case DrawType::stencilOuterCubics:
+        case DrawType::clipReset:
+        case DrawType::renderPassInitialize:
+        case DrawType::depthStrokes:
+        case DrawType::depthAAStrokes:
+          RIVE_UNREACHABLE();
+      }
+      break;
+#else
+      RIVE_UNREACHABLE();
+#endif
+    }
+
+    case gpu::InterlockMode::clockwise:
+    {
+#ifndef RIVE_ANDROID
+      switch (drawType)
+      {
+        case DrawType::midpointFanPatches:
+        case DrawType::midpointFanCenterAAPatches:
+        case DrawType::outerCurvePatches:
+          vertCode = spirv::draw_clockwise_path_vert;
+          fragCode = enums::is_flag_set(
+                         shaderMiscFlags,
+                         gpu::ShaderMiscFlags::clipUpdateOnly)
+                         ? fixedFunctionColorOutput
+                               ? spirv::draw_clockwise_clip_fixedcolor_frag
+                               : spirv::draw_clockwise_clip_frag
+                     : fixedFunctionColorOutput
+                         ? spirv::draw_clockwise_path_fixedcolor_frag
+                         : spirv::draw_clockwise_path_frag;
+          break;
+
+        case DrawType::interiorTriangulation:
+          vertCode = spirv::draw_clockwise_interior_triangles_vert;
+          fragCode =
+              enums::is_flag_set(
+                  shaderMiscFlags,
+                  gpu::ShaderMiscFlags::clipUpdateOnly)
+                  ? fixedFunctionColorOutput
+                        ? spirv::
+                              draw_clockwise_clip_interior_triangles_fixedcolor_frag
+
+                        : spirv::draw_clockwise_clip_interior_triangles_frag
+              : fixedFunctionColorOutput
+                  ? spirv::draw_clockwise_interior_triangles_fixedcolor_frag
+                  : spirv::draw_clockwise_interior_triangles_frag;
+          break;
+
+        case DrawType::featherAtlasBlit:
+          vertCode = spirv::draw_clockwise_atlas_blit_vert;
+          fragCode = fixedFunctionColorOutput
+                         ? spirv::draw_clockwise_atlas_blit_fixedcolor_frag
+                         : spirv::draw_clockwise_atlas_blit_frag;
+          break;
+
+        case DrawType::imageMesh:
+          vertCode = spirv::draw_clockwise_image_mesh_vert;
+          fragCode = fixedFunctionColorOutput
+                         ? spirv::draw_clockwise_image_mesh_fixedcolor_frag
+                         : spirv::draw_clockwise_image_mesh_frag;
+          break;
+
+        case DrawType::imageRect:
+        case DrawType::stencilMidpointFanBorrowedCoverage:
+        case DrawType::stencilDynamicMidpointFans:
+        case DrawType::stencilDynamicOuterCubics:
+        case DrawType::stencilMidpointFans:
+        case DrawType::stencilMidpointFanReset:
+        case DrawType::stencilMidpointFanWinding:
+        case DrawType::stencilMidpointFanCover:
+        case DrawType::stencilOuterCubicBorrowedCoverage:
+        case DrawType::stencilOuterCubicReset:
+        case DrawType::stencilOuterCubicWinding:
+        case DrawType::stencilOuterCubicCover:
+        case DrawType::stencilOuterCubics:
+        case DrawType::clipReset:
+        case DrawType::renderPassResolve:
+        case DrawType::renderPassInitialize:
+        case DrawType::depthStrokes:
+        case DrawType::depthAAStrokes:
+          RIVE_UNREACHABLE();
+      }
+      break;
+#else
+      RIVE_UNREACHABLE();
+#endif
+    }
+
+    case gpu::InterlockMode::depthStencil:
+    {
+      switch (drawType)
+      {
+        case DrawType::midpointFanPatches:
+        case DrawType::midpointFanCenterAAPatches:
+        case DrawType::outerCurvePatches:
+          RIVE_UNREACHABLE();
+
+        case DrawType::stencilOuterCubicBorrowedCoverage:
+        case DrawType::stencilOuterCubicReset:
+        case DrawType::stencilOuterCubicWinding:
+        case DrawType::stencilOuterCubicCover:
+        case DrawType::stencilOuterCubics:
+        case DrawType::stencilMidpointFanBorrowedCoverage:
+        case DrawType::stencilDynamicMidpointFans:
+        case DrawType::stencilDynamicOuterCubics:
+        case DrawType::stencilMidpointFans:
+        case DrawType::stencilMidpointFanReset:
+        case DrawType::stencilMidpointFanWinding:
+        case DrawType::stencilMidpointFanCover:
+        case DrawType::depthStrokes:
+        case DrawType::depthAAStrokes:
+        {
+          const bool clipRect = enums::is_flag_set(
+              shaderFeatures,
+              ShaderFeatures::ENABLE_CLIP_RECT);
+          vertCode = clipRect
+                         ? spirv::draw_depthstencil_path_vert
+                         : spirv::draw_depthstencil_path_noclipdistance_vert;
+          fragCode = fixedFunctionColorOutput
+                         ? spirv::draw_depthstencil_path_fixedcolor_frag
+                     : msaaDstRead ? spirv::draw_depthstencil_path_msaa_frag
+                                   : spirv::draw_depthstencil_path_frag;
+          break;
+        }
+
+        case DrawType::clipReset:
+          vertCode = spirv::draw_depthstencil_triangles_nocolor_vert;
+          fragCode = spirv::draw_depthstencil_triangles_nocolor_frag;
+          break;
+
+        case DrawType::interiorTriangulation:
+          // depthStencil interior triangles are smuggled in with
+          // outerCubic patches instead of using the
+          // interiorTriangulation draw type.
+          RIVE_UNREACHABLE();
+          break;
+
+        case DrawType::featherAtlasBlit:
+          vertCode = enums::is_flag_set(
+                         shaderFeatures,
+                         ShaderFeatures::ENABLE_CLIP_RECT)
+                         ? spirv::draw_depthstencil_atlas_blit_vert
+                         : spirv::
+                               draw_depthstencil_atlas_blit_noclipdistance_vert;
+          fragCode = fixedFunctionColorOutput
+                         ? spirv::draw_depthstencil_atlas_blit_fixedcolor_frag
+                     : msaaDstRead
+                         ? spirv::draw_depthstencil_atlas_blit_msaa_frag
+                         : spirv::draw_depthstencil_atlas_blit_frag;
+          break;
+
+        case DrawType::imageMesh:
+          vertCode = enums::is_flag_set(
+                         shaderFeatures,
+                         ShaderFeatures::ENABLE_CLIP_RECT)
+                         ? spirv::draw_depthstencil_image_mesh_vert
+                         : spirv::
+                               draw_depthstencil_image_mesh_noclipdistance_vert;
+          fragCode = fixedFunctionColorOutput
+                         ? spirv::draw_depthstencil_image_mesh_fixedcolor_frag
+                     : msaaDstRead
+                         ? spirv::draw_depthstencil_image_mesh_msaa_frag
+                         : spirv::draw_depthstencil_image_mesh_frag;
+          break;
+
+        case DrawType::renderPassInitialize:
+          // depthStencil render passes get initialized by drawing the
+          // previous contents into the framebuffer.
+          // (LoadAction::preserveRenderTarget only.)
+          vertCode = spirv::draw_fullscreen_quad_vert;
+          fragCode = spirv::draw_msaa_color_seed_attachment_frag;
+          break;
+
+        case DrawType::renderPassResolve:
+          vertCode = spirv::draw_fullscreen_quad_vert;
+          // A manual resolve reads the framebuffer, so it never gets
+          // fixedFunctionColorOutput, and msaaDstRead alone
+          // says which kind of pass this is.
+          assert(!fixedFunctionColorOutput);
+          // A single-sampled resolve just has to transfer from the
+          // transient color buffer into the render target.
+          fragCode = msaaDstRead ? spirv::draw_msaa_resolve_frag
+                                 : spirv::draw_input_attachment_frag;
+          break;
+
+        case DrawType::imageRect:
+          RIVE_UNREACHABLE();
+      }
+      break;
+    }
+  }
+
+  Span<const uint32_t> code;
+  switch (type)
+  {
+    case Type::vertex:
+      code = vertCode;
+      break;
+    case Type::fragment:
+      code = fragCode;
+      break;
+  }
+
+  assert(code.size_bytes() > 0);
+  createInfo.pCode = code.data();
+  createInfo.codeSize = code.size_bytes();
+
+  if (m_vk->CreateShaderModule(m_vk->device, &createInfo, nullptr, &m_module) !=
+      VK_SUCCESS)
+  {
+    m_module = VK_NULL_HANDLE;
+  }
 }
 
 DrawShaderVulkan::~DrawShaderVulkan()
 {
-    m_vk->DestroyShaderModule(m_vk->device, m_vertexModule, nullptr);
-    m_vk->DestroyShaderModule(m_vk->device, m_fragmentModule, nullptr);
+  m_vk->DestroyShaderModule(m_vk->device, m_module, nullptr);
 }
 } // namespace rive::gpu

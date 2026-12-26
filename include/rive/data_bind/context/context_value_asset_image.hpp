@@ -9,19 +9,13 @@ class DataBindContextValueAssetImage : public DataBindContextValue
 {
 
 public:
-    DataBindContextValueAssetImage(DataBind* m_dataBind);
-    void apply(Core* component,
-               uint32_t propertyKey,
-               bool isMainDirection) override;
-    bool syncTargetValue(Core* target, uint32_t propertyKey) override;
-    ImageAsset* fileAsset();
-
-protected:
-    DataValue* targetValue() override { return &m_targetDataValue; }
-
-private:
-    uint32_t m_previousValue = -1;
-    DataValueAssetImage m_targetDataValue;
+  DataBindContextValueAssetImage(DataBind* m_dataBind);
+  void apply(
+      Core* component,
+      uint32_t propertyKey,
+      bool isMainDirection,
+      DataBind* dataBind) override;
+  rcp<ImageAsset> fileAsset(DataBind* dataBind);
 };
 } // namespace rive
 

@@ -1,55 +1,121 @@
-local m = {}
+local module = {}
 
-local last_str = ''
-
-function iop(str)
-    io.write(('\b \b'):rep(#last_str)) -- erase old line
-    io.write(str) -- write new line
-    io.flush()
-    last_str = str
+-- The patch set a clone was built with, one "<name> <bytes>" line per patch,
+-- sorted. Written into the clone after patching and compared on every later
+-- run, because patches apply once and a clone that predates a patch is
+-- otherwise indistinguishable from a current one.
+--
+-- Name and size rather than content: an added patch is the case this exists
+-- for, and both catch it. A patch edited in place to the same byte count is
+-- not caught, and deleting the dependency directory remains the answer there.
+local function patchStamp(opts)
+    if opts == nil or opts.patches == nil then
+        return nil
+    end
+    local patches = os.matchfiles(opts.patches .. '/*.patch')
+    table.sort(patches)
+    local lines = {}
+    for _, patch in ipairs(patches) do
+        local size = 0
+        local file = io.open(patch, 'rb')
+        if file ~= nil then
+            size = file:seek('end')
+            file:close()
+        end
+        table.insert(lines, path.getname(patch) .. ' ' .. tostring(size))
+    end
+    return table.concat(lines, '\n') .. '\n'
 end
 
-newoption({ trigger = 'no-download-progress', description = 'Hide progress?' })
+local function readStamp(stampPath)
+    local file = io.open(stampPath, 'rb')
+    if file == nil then
+        return nil
+    end
+    local contents = file:read('*a')
+    file:close()
+    return contents
+end
 
-function m.github(project, tag)
+function module.github(project, tag, opts)
     local dependencies = os.getenv('DEPENDENCIES')
     if dependencies == nil then
         dependencies = path.getabsolute(_WORKING_DIR) .. '/dependencies'
         os.mkdir(dependencies)
     end
-    local hash = string.sub(string.sha1(project .. tag), 0, 9)
-    if not os.isdir(dependencies .. '/' .. hash) then
-        function progress(total, current)
-            local ratio = current / total
-            ratio = math.min(math.max(ratio, 0), 1)
-            local percent = math.floor(ratio * 100)
-            if total == current then
-                iop('')
-            else
-                iop('Downloading ' .. project .. ' ' .. percent .. '%')
-            end
+    local dirname = project .. '_' .. tag
+    dirname = string.gsub(dirname, '/', '_')
+    local dependency_path = dependencies .. '/' .. dirname
+    local stamp = patchStamp(opts)
+    local stampPath = dependency_path .. '/.rive_patch_stamp'
+    -- A clone whose stamp disagrees with the patch set on disk is thrown away
+    -- and fetched again. Compared even when no patches are configured, so
+    -- that dropping the last one refetches a clone that still carries them.
+    -- A dependency that never had patches has no stamp and expects none, so
+    -- it matches and is reused.
+    --
+    -- A clone from before this stamp existed has none either, so one with
+    -- patches is refetched once. That is the only honest answer, since
+    -- nothing records what it was patched with.
+    if os.isdir(dependency_path) and readStamp(stampPath) ~= stamp then
+        print('Patch set changed, refetching ' .. dirname .. '...')
+        os.rmdir(dependency_path)
+        if os.isdir(dependency_path) then
+            error(
+                '\nCould not remove '
+                .. dependency_path
+                .. '\nDelete it and build again.'
+            )
         end
-
-        local downloadFilename = dependencies .. '/' .. hash .. '.zip'
-        http.download(
-            'https://github.com/' .. project .. '/archive/' .. tag .. '.zip',
-            downloadFilename,
-            -- Download progress explodes the github logs with megabytes of text.
-            -- github runners have a "CI" environment variable.
-            {
-                progress = not _OPTIONS['no-download-progress']
-                    and os.getenv('CI') ~= 'true'
-                    and progress,
-            }
-        )
-        print('Downloaded ' .. project .. ' to ' .. dependencies .. '/' .. hash)
-        zip.extract(downloadFilename, dependencies .. '/' .. hash)
-        os.remove(downloadFilename)
     end
-    local dirs = os.matchdirs(dependencies .. '/' .. hash .. '/*')
-
-    local iter = pairs(dirs)
-    local currentKey, currentValue = iter(dirs)
-    return currentValue
+    if not os.isdir(dependency_path) then
+        print('Fetching dependency ' .. project .. ' at tag ' .. tag .. '...')
+        local gitcmd = 'git -c advice.detachedHead=false -c checkout.workers=4 -C '
+            .. '"' .. dependencies .. '"'
+            .. ' clone --depth 1 --single-branch --branch '
+            .. tag
+            .. ' https://github.com/'
+            .. project
+            .. '.git'
+            .. ' '
+            .. dirname
+        if not os.execute(gitcmd) then
+            error('\nError executing command:\n  ' .. gitcmd)
+        end
+        -- Local patches apply once, on the fresh clone. The stamp written
+        -- after them is what lets a later run notice the set has moved.
+        if opts ~= nil and opts.patches ~= nil then
+            local patches = os.matchfiles(opts.patches .. '/*.patch')
+            table.sort(patches)
+            for _, patch in ipairs(patches) do
+                print('Applying ' .. patch)
+                local applycmd = 'git -C '
+                    .. '"' .. dependency_path .. '"'
+                    .. ' apply '
+                    .. '"' .. patch .. '"'
+                if not os.execute(applycmd) then
+                    error('\nError executing command:\n  ' .. applycmd)
+                end
+            end
+            local file = io.open(stampPath, 'wb')
+            if file == nil then
+                error('\nCould not write ' .. stampPath)
+            end
+            file:write(stamp)
+            file:close()
+        end
+    end
+    assert(os.isdir(dependency_path))
+    if opts ~= nil and opts.submodules ~= nil and #opts.submodules > 0 then
+        local gitcmd = 'git -c advice.detachedHead=false -c checkout.workers=4 -C '
+            .. '"' .. dependency_path .. '"'
+            .. ' submodule update --init --recursive --depth 1 --single-branch --jobs 4 -- '
+            .. table.concat(opts.submodules, ' ')
+        if not os.execute(gitcmd) then
+            error('\nError executing command:\n  ' .. gitcmd)
+        end
+    end
+    return dependency_path
 end
-return m
+
+return module

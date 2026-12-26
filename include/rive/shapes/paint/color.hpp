@@ -7,6 +7,8 @@ namespace rive
 {
 using ColorInt = uint32_t;
 
+uint8_t opacityToAlpha(float opacity);
+
 ColorInt colorARGB(int a, int r, int g, int b);
 
 unsigned int colorRed(ColorInt value);
@@ -30,6 +32,9 @@ ColorInt colorWithAlpha(ColorInt value, unsigned int a);
 ColorInt colorWithOpacity(ColorInt value, float opacity);
 
 ColorInt colorModulateOpacity(ColorInt value, float opacity);
+
+// Multiplies value by color per channel, and its alpha by opacity too.
+ColorInt colorModulate(ColorInt value, ColorInt color, float opacity = 1.0f);
 
 ColorInt colorLerp(ColorInt from, ColorInt to, float mix);
 } // namespace rive

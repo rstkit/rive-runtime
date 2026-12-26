@@ -12,12 +12,13 @@ class DataBind;
 class TransitionViewModelConditionImporter : public ImportStackObject
 {
 private:
-    TransitionViewModelCondition* m_TransitionViewModelCondition;
+  TransitionViewModelCondition* m_TransitionViewModelCondition;
 
 public:
-    TransitionViewModelConditionImporter(
-        TransitionViewModelCondition* transitionViewModelCondition);
-    void setComparator(TransitionComparator* comparator);
+  TransitionViewModelConditionImporter(
+      TransitionViewModelCondition* transitionViewModelCondition);
+  bool setComparator(TransitionComparator* comparator);
+  StatusCode resolve() override;
 };
 } // namespace rive
 #endif

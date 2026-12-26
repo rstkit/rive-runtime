@@ -4,31 +4,20 @@
 
 using namespace rive;
 
-DataBindContextValueColor::DataBindContextValueColor(DataBind* dataBind) :
-    DataBindContextValue(dataBind)
+DataBindContextValueColor::DataBindContextValueColor(DataBind* dataBind)
+    : DataBindContextValue(dataBind)
 {}
 
-void DataBindContextValueColor::apply(Core* target,
-                                      uint32_t propertyKey,
-                                      bool isMainDirection)
+void DataBindContextValueColor::apply(
+    Core* target,
+    uint32_t propertyKey,
+    bool isMainDirection,
+    DataBind* dataBind)
 {
-    syncSourceValue();
-    auto value = calculateValue<DataValueColor, int>(m_dataValue,
-                                                     isMainDirection,
-                                                     m_dataBind);
-    CoreRegistry::setColor(target, propertyKey, value);
-}
-
-bool DataBindContextValueColor::syncTargetValue(Core* target,
-                                                uint32_t propertyKey)
-{
-    auto value = CoreRegistry::getColor(target, propertyKey);
-
-    if (m_previousValue != value)
-    {
-        m_previousValue = value;
-        m_targetDataValue.value(value);
-        return true;
-    }
-    return false;
+  syncSourceValue(dataBind);
+  auto value = calculateValue<DataValueColor, int>(
+      m_dataValue,
+      isMainDirection,
+      dataBind);
+  CoreRegistry::setColor(target, propertyKey, value);
 }

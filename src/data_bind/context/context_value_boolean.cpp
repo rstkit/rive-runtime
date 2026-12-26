@@ -4,31 +4,20 @@
 
 using namespace rive;
 
-DataBindContextValueBoolean::DataBindContextValueBoolean(DataBind* dataBind) :
-    DataBindContextValue(dataBind)
+DataBindContextValueBoolean::DataBindContextValueBoolean(DataBind* dataBind)
+    : DataBindContextValue(dataBind)
 {}
 
-void DataBindContextValueBoolean::apply(Core* target,
-                                        uint32_t propertyKey,
-                                        bool isMainDirection)
+void DataBindContextValueBoolean::apply(
+    Core* target,
+    uint32_t propertyKey,
+    bool isMainDirection,
+    DataBind* dataBind)
 {
-    syncSourceValue();
-    auto value = calculateValue<DataValueBoolean, bool>(m_dataValue,
-                                                        isMainDirection,
-                                                        m_dataBind);
-    CoreRegistry::setBool(target, propertyKey, value);
-}
-
-bool DataBindContextValueBoolean::syncTargetValue(Core* target,
-                                                  uint32_t propertyKey)
-{
-    auto value = CoreRegistry::getBool(target, propertyKey);
-
-    if (m_previousValue != value)
-    {
-        m_previousValue = value;
-        m_targetDataValue.value(value);
-        return true;
-    }
-    return false;
+  syncSourceValue(dataBind);
+  auto value = calculateValue<DataValueBoolean, bool>(
+      m_dataValue,
+      isMainDirection,
+      dataBind);
+  CoreRegistry::setBool(target, propertyKey, value);
 }

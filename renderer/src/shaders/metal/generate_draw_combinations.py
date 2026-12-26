@@ -15,20 +15,26 @@ ENABLE_CLIPPING = Feature('ENABLE_CLIPPING', 0)
 ENABLE_CLIP_RECT =  Feature('ENABLE_CLIP_RECT', 1)
 ENABLE_ADVANCED_BLEND = Feature('ENABLE_ADVANCED_BLEND', 2)
 ENABLE_FEATHER = Feature('ENABLE_FEATHER', 3)
-ENABLE_EVEN_ODD = Feature('ENABLE_EVEN_ODD', 4)
-ENABLE_NESTED_CLIPPING = Feature('ENABLE_NESTED_CLIPPING', 5)
-ENABLE_HSL_BLEND_MODES = Feature('ENABLE_HSL_BLEND_MODES', 6)
-DRAW_INTERIOR_TRIANGLES = Feature('DRAW_INTERIOR_TRIANGLES', 7)
-ATLAS_BLIT = Feature('ATLAS_BLIT', 8)
+ENABLE_MODULATED_IMAGE = Feature('ENABLE_MODULATED_IMAGE', 4)
+ENABLE_EVEN_ODD = Feature('ENABLE_EVEN_ODD', 5)
+ENABLE_NESTED_CLIPPING = Feature('ENABLE_NESTED_CLIPPING', 6)
+ENABLE_HSL_BLEND_MODES = Feature('ENABLE_HSL_BLEND_MODES', 7)
+ENABLE_DITHER = Feature('ENABLE_DITHER', 8)
+ENABLE_ANGULAR_GRADIENT = Feature('ENABLE_ANGULAR_GRADIENT', 9)
+DRAW_INTERIOR_TRIANGLES = Feature('DRAW_INTERIOR_TRIANGLES', 10)
+FEATHER_ATLAS_BLIT = Feature('FEATHER_ATLAS_BLIT', 11)
 
 whole_program_features = {ENABLE_CLIPPING,
                           ENABLE_CLIP_RECT,
                           ENABLE_ADVANCED_BLEND,
-                          ENABLE_FEATHER}
+                          ENABLE_FEATHER,
+                          ENABLE_MODULATED_IMAGE}
 
 fragment_only_features = {ENABLE_EVEN_ODD,
                           ENABLE_NESTED_CLIPPING,
-                          ENABLE_HSL_BLEND_MODES}
+                          ENABLE_HSL_BLEND_MODES,
+                          ENABLE_DITHER,
+                          ENABLE_ANGULAR_GRADIENT}
 
 all_features = whole_program_features.union(fragment_only_features)
 
@@ -53,10 +59,13 @@ non_atlas_coverage_features = {ENABLE_FEATHER,
                                ENABLE_NESTED_CLIPPING}
 
 non_image_mesh_features = {ENABLE_FEATHER,
+                           ENABLE_MODULATED_IMAGE,
                            ENABLE_EVEN_ODD,
                            ENABLE_NESTED_CLIPPING,
+                           ENABLE_ANGULAR_GRADIENT,
                            DRAW_INTERIOR_TRIANGLES,
-                           ATLAS_BLIT}
+                           FEATHER_ATLAS_BLIT}
+
 
 # Returns whether the given feature set is compatible with an image mesh shader.
 def is_image_mesh_feature_set(feature_set):
@@ -75,7 +84,7 @@ def emit_shader(out, shader_type, draw_type, fill_type, feature_set):
         out.write('#define FRAGMENT\n')
     if draw_type == DrawType.IMAGE_MESH:
         assert(is_image_mesh_feature_set(feature_set))
-    namespace_id = ['0', '0', '0', '0', '0', '0', '0', '0', '0']
+    namespace_id = ['0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0', '0']
     for feature in feature_set:
         namespace_id[feature.index] = '1'
     for feature in feature_set:
@@ -83,17 +92,29 @@ def emit_shader(out, shader_type, draw_type, fill_type, feature_set):
     if fill_type == FillType.CLOCKWISE:
         out.write('#define CLOCKWISE_FILL 1\n')
     if draw_type == DrawType.PATH:
+        out.write('#define DRAW_PATH 1\n')
         out.write('namespace %s%s\n' %
                   ('c' if fill_type == FillType.CLOCKWISE else 'p',
                    ''.join(namespace_id)))
         out.write('{\n')
-        out.write('#include "draw_path.minified.glsl"\n')
+        out.write('#include "gradient_packing_common.minified.glsl"\n')
+        out.write('#include "draw_path.minified.vert"\n')
+        if FEATHER_ATLAS_BLIT in feature_set:
+            out.write('#include "draw_mesh.minified.frag"\n')
+        else:
+            out.write('#include "draw_raster_order_path.minified.frag"\n')
         out.write('}\n')
+        out.write('#undef DRAW_PATH\n')
     else:
+        out.write('#define DRAW_IMAGE 1\n')
+        out.write('#define DRAW_IMAGE_MESH 1\n')
         out.write('namespace m%s\n' % ''.join(namespace_id))
         out.write('{\n')
-        out.write('#include "draw_image_mesh.minified.glsl"\n')
+        out.write('#include "draw_image_mesh.minified.vert"\n')
+        out.write('#include "draw_mesh.minified.frag"\n')
         out.write('}\n')
+        out.write('#undef DRAW_IMAGE_MESH\n')
+        out.write('#undef DRAW_IMAGE\n')
     for feature in feature_set:
         out.write('#undef %s\n' % feature.name)
     if shader_type == ShaderType.VERTEX:
@@ -128,11 +149,11 @@ emit_shader(out, ShaderType.FRAGMENT, DrawType.PATH, FillType.CLOCKWISE,
 # Atlas blit shaders.
 emit_shader(out, ShaderType.VERTEX, DrawType.PATH, FillType.LEGACY,
             whole_program_features\
-                    .union({DRAW_INTERIOR_TRIANGLES, ATLAS_BLIT})\
+                    .union({DRAW_INTERIOR_TRIANGLES, FEATHER_ATLAS_BLIT})\
                     .difference(non_atlas_coverage_features))
 emit_shader(out, ShaderType.FRAGMENT, DrawType.PATH, FillType.LEGACY,
             all_features\
-                    .union({DRAW_INTERIOR_TRIANGLES, ATLAS_BLIT})\
+                    .union({DRAW_INTERIOR_TRIANGLES, FEATHER_ATLAS_BLIT})\
                     .difference(non_atlas_coverage_features))
 
 # Image mesh shaders.

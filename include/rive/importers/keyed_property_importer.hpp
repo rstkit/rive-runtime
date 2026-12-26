@@ -12,14 +12,20 @@ class LinearAnimation;
 class KeyedPropertyImporter : public ImportStackObject
 {
 private:
-    LinearAnimation* m_Animation;
-    KeyedProperty* m_KeyedProperty;
+  LinearAnimation* m_Animation;
+  KeyedProperty* m_KeyedProperty;
 
 public:
-    KeyedPropertyImporter(LinearAnimation* animation,
-                          KeyedProperty* keyedProperty);
-    void addKeyFrame(std::unique_ptr<KeyFrame>);
-    bool readNullObject() override;
+  /// A null [keyedProperty] stands in for the last one of a body the import
+  /// deferred (see File::readObjects): it swallows unknown objects as the
+  /// real one would, but takes no keyframes.
+  KeyedPropertyImporter(
+      LinearAnimation* animation,
+      KeyedProperty* keyedProperty);
+  bool hasKeyedProperty() const { return m_KeyedProperty != nullptr; }
+  const KeyedProperty* keyedProperty() const { return m_KeyedProperty; }
+  void addKeyFrame(std::unique_ptr<KeyFrame>);
+  bool readNullObject() override;
 };
 } // namespace rive
 #endif

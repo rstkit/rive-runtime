@@ -1,20 +1,26 @@
-require('setup_compiler')
+dofile('rive_build_config.lua')
+
 local dependency = require('dependency')
 libpng = dependency.github('glennrp/libpng', 'libpng16')
-zlib = dependency.github('madler/zlib', '04f42ceca40f73e2978b50e93806c2a18c1281fc')
+zlib = dependency.github('madler/zlib', 'v1.3.1')
 
 includedirs({ './' })
 forceincludes({ 'rive_png_renames.h' })
 
+-- Generate a pnglibconf.h in our OUT directory.
+if not os.isdir(RIVE_BUILD_OUT .. '/include/libpng') then
+    os.mkdir(RIVE_BUILD_OUT .. '/include/libpng')
+    os.copyfile(
+        libpng .. '/scripts/pnglibconf.h.prebuilt',
+        RIVE_BUILD_OUT .. '/include/libpng/pnglibconf.h'
+    )
+end
+
 project('libpng')
 do
     kind('StaticLib')
-    language('C++')
-    cppdialect('C++17')
-    targetdir('%{cfg.system}/cache/bin/%{cfg.buildcfg}/')
-    objdir('%{cfg.system}/cache/obj/%{cfg.buildcfg}/')
-    os.copyfile(libpng .. '/scripts/pnglibconf.h.prebuilt', libpng .. '/pnglibconf.h')
-    includedirs({ libpng, zlib })
+    optimize('Speed') -- Always optimize image encoding/decoding, even in debug builds.
+    includedirs({ libpng, zlib, '%{cfg.targetdir}/include/libpng' })
     files({
         libpng .. '/png.c',
         libpng .. '/pngerror.c',
@@ -40,22 +46,20 @@ do
             libpng .. '/arm/palette_neon_intrinsics.c',
         })
     end
-
-    filter('system:windows')
-    do
-        architecture('x64')
-    end
 end
+
+newoption({
+    trigger = 'force_no_unistd_h',
+    description = 'prevent HAVE_UNISTD_H from being defined for zlib',
+})
 
 project('zlib')
 do
     kind('StaticLib')
-    language('C++')
-    cppdialect('C++17')
-    targetdir('%{cfg.system}/cache/bin/%{cfg.buildcfg}/')
-    objdir('%{cfg.system}/cache/obj/%{cfg.buildcfg}/')
     defines({ 'ZLIB_IMPLEMENTATION' })
+
     includedirs({ zlib })
+    optimize('Speed') -- Always optimize image encoding/decoding, even in debug builds.
     files({
         zlib .. '/adler32.c',
         zlib .. '/compress.c',
@@ -74,12 +78,17 @@ do
         zlib .. '/inflate.c',
     })
 
-    filter('system:windows')
+    filter('toolset:not msc')
     do
-        architecture('x64')
+        fatalwarnings { "All" }
+        buildoptions({
+            '-Wno-unknown-warning-option',
+            '-Wno-deprecated-non-prototype',
+            '-Wno-shorten-64-to-32',
+        })
     end
 
-    filter('system:not windows')
+    filter({ 'system:not windows', 'options:not force_no_unistd_h' })
     do
         defines({ 'HAVE_UNISTD_H' })
     end

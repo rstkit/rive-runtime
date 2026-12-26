@@ -7,18 +7,16 @@ namespace rive
 {
 class ViewModel;
 class ViewModelProperty;
-class ViewModelInstance;
 
 class ViewModelImporter : public ImportStackObject
 {
 private:
-    ViewModel* m_ViewModel;
+  ViewModel* m_ViewModel;
 
 public:
-    ViewModelImporter(ViewModel* viewModel);
-    void addProperty(ViewModelProperty* property);
-    void addInstance(ViewModelInstance* value);
-    StatusCode resolve() override;
+  ViewModelImporter(ViewModel* viewModel);
+  void addProperty(ViewModelProperty* property);
+  StatusCode resolve() override;
 };
 } // namespace rive
 #endif

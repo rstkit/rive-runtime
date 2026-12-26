@@ -7,9 +7,9 @@ namespace rive
 class ListenerAlignTarget : public ListenerAlignTargetBase
 {
 public:
-    void perform(StateMachineInstance* stateMachineInstance,
-                 Vec2D position,
-                 Vec2D previousPosition) const override;
+  void perform(
+      StateMachineInstance* stateMachineInstance,
+      const ListenerInvocation& invocation) const override;
 };
 } // namespace rive
 

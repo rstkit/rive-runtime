@@ -7,50 +7,65 @@
 
 using namespace rive;
 
+BlendAnimationDirect::~BlendAnimationDirect()
+{
+  if (m_bindableProperty != nullptr)
+  {
+    delete m_bindableProperty;
+    m_bindableProperty = nullptr;
+  }
+}
+
 StatusCode BlendAnimationDirect::onAddedDirty(CoreContext* context)
 {
-    return StatusCode::Ok;
+  return StatusCode::Ok;
 }
 
 StatusCode BlendAnimationDirect::onAddedClean(CoreContext* context)
 {
-    return StatusCode::Ok;
+  return StatusCode::Ok;
 }
 
 StatusCode BlendAnimationDirect::import(ImportStack& importStack)
 {
-    auto stateMachineImporter =
-        importStack.latest<StateMachineImporter>(StateMachine::typeKey);
-    if (stateMachineImporter == nullptr)
-    {
-        return StatusCode::MissingObject;
-    }
+  auto stateMachineImporter = importStack.latest<StateMachineImporter>(
+      StateMachine::typeKey);
+  if (stateMachineImporter == nullptr)
+  {
+    return StatusCode::MissingObject;
+  }
 
-    // Make sure the inputId doesn't overflow the input buffer.
-    if (blendSource() == static_cast<int>(DirectBlendSource::inputId))
+  // Make sure the inputId doesn't overflow the input buffer. Every source
+  // but these two is played as an input.
+  if (blendSource() != static_cast<int>(DirectBlendSource::mixValue) &&
+      blendSource() != static_cast<int>(DirectBlendSource::dataBindId))
+  {
+    if ((size_t)inputId() >= stateMachineImporter->stateMachine()->inputCount())
     {
-        if ((size_t)inputId() >=
-            stateMachineImporter->stateMachine()->inputCount())
-        {
-            return StatusCode::InvalidObject;
-        }
-        auto input =
-            stateMachineImporter->stateMachine()->input((size_t)inputId());
-        if (input == nullptr || !input->is<StateMachineNumber>())
-        {
-            return StatusCode::InvalidObject;
-        }
+      return StatusCode::InvalidObject;
     }
-    else if (blendSource() == static_cast<int>(DirectBlendSource::dataBindId))
+    auto input = stateMachineImporter->stateMachine()->input((size_t)inputId());
+    if (input == nullptr || !input->is<StateMachineNumber>())
     {
-        auto bindablePropertyImporter =
-            importStack.latest<BindablePropertyImporter>(
-                BindablePropertyBase::typeKey);
-        if (bindablePropertyImporter == nullptr)
-        {
-            return StatusCode::MissingObject;
-        }
-        m_bindableProperty = bindablePropertyImporter->bindableProperty();
+      return StatusCode::InvalidObject;
     }
-    return Super::import(importStack);
+  }
+  BindablePropertyImporter* bindablePropertyImporter = nullptr;
+  if (blendSource() == static_cast<int>(DirectBlendSource::dataBindId))
+  {
+    bindablePropertyImporter = importStack.latest<BindablePropertyImporter>(
+        BindablePropertyBase::typeKey);
+    if (bindablePropertyImporter == nullptr)
+    {
+      return StatusCode::MissingObject;
+    }
+  }
+  // Taken last: were this discarded it would free the property under the
+  // data bind that targets it.
+  StatusCode code = Super::import(importStack);
+  if (code == StatusCode::Ok && bindablePropertyImporter != nullptr)
+  {
+    m_bindableProperty = bindablePropertyImporter->bindableProperty();
+  }
+  return code;
 }

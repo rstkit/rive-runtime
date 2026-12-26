@@ -1,106 +1,97 @@
 #ifndef _RIVE_STATE_MACHINE_LISTENER_BASE_HPP_
 #define _RIVE_STATE_MACHINE_LISTENER_BASE_HPP_
 #include "rive/animation/state_machine_component.hpp"
+#include "rive/core/field_types/core_id_type.hpp"
 #include "rive/core/field_types/core_uint_type.hpp"
+#include "rive/core/id.hpp"
 namespace rive
 {
 class StateMachineListenerBase : public StateMachineComponent
 {
 protected:
-    typedef StateMachineComponent Super;
+  typedef StateMachineComponent Super;
 
 public:
-    static const uint16_t typeKey = 114;
+  static const uint16_t typeKey = 654;
 
-    /// Helper to quickly determine if a core object extends another without
-    /// RTTI at runtime.
-    bool isTypeOf(uint16_t typeKey) const override
-    {
-        switch (typeKey)
-        {
-            case StateMachineListenerBase::typeKey:
-            case StateMachineComponentBase::typeKey:
-                return true;
-            default:
-                return false;
-        }
-    }
+  uint16_t coreType() const override { return typeKey; }
 
-    uint16_t coreType() const override { return typeKey; }
-
-    static const uint16_t targetIdPropertyKey = 224;
-    static const uint16_t listenerTypeValuePropertyKey = 225;
-    static const uint16_t eventIdPropertyKey = 399;
+  static const uint16_t targetIdPropertyKey = 224;
+  static const uint16_t phaseValuePropertyKey = 535;
+  static const uint16_t listenerFlagsPropertyKey = 1137;
 
 protected:
-    uint32_t m_TargetId = -1;
-    uint32_t m_ListenerTypeValue = 0;
-    uint32_t m_EventId = -1;
+  Id m_TargetId = kEmptyId;
+  uint8_t m_PhaseValue = 0;
+  uint8_t m_ListenerFlags = 0;
 
 public:
-    inline uint32_t targetId() const { return m_TargetId; }
-    void targetId(uint32_t value)
+  inline Id targetId() const { return m_TargetId; }
+  void targetId(Id value)
+  {
+    if (m_TargetId == value)
     {
-        if (m_TargetId == value)
-        {
-            return;
-        }
-        m_TargetId = value;
-        targetIdChanged();
+      return;
     }
+    RIVE_EDITOR_CHANGING(targetIdPropertyKey, &m_TargetId, &value);
+    m_TargetId = value;
+    notifyPropertyChanged(targetIdPropertyKey);
+  }
 
-    inline uint32_t listenerTypeValue() const { return m_ListenerTypeValue; }
-    void listenerTypeValue(uint32_t value)
+  inline uint8_t phaseValue() const { return m_PhaseValue; }
+  void phaseValue(uint8_t value)
+  {
+    if (m_PhaseValue == value)
     {
-        if (m_ListenerTypeValue == value)
-        {
-            return;
-        }
-        m_ListenerTypeValue = value;
-        listenerTypeValueChanged();
+      return;
     }
+    RIVE_EDITOR_CHANGING(phaseValuePropertyKey, &m_PhaseValue, &value);
+    m_PhaseValue = value;
+    notifyPropertyChanged(phaseValuePropertyKey);
+  }
 
-    inline uint32_t eventId() const { return m_EventId; }
-    void eventId(uint32_t value)
+  inline uint8_t listenerFlags() const { return m_ListenerFlags; }
+  void listenerFlags(uint8_t value)
+  {
+    if (m_ListenerFlags == value)
     {
-        if (m_EventId == value)
-        {
-            return;
-        }
-        m_EventId = value;
-        eventIdChanged();
+      return;
     }
+    RIVE_EDITOR_CHANGING(listenerFlagsPropertyKey, &m_ListenerFlags, &value);
+    m_ListenerFlags = value;
+    notifyPropertyChanged(listenerFlagsPropertyKey);
+  }
 
-    Core* clone() const override;
-    void copy(const StateMachineListenerBase& object)
-    {
-        m_TargetId = object.m_TargetId;
-        m_ListenerTypeValue = object.m_ListenerTypeValue;
-        m_EventId = object.m_EventId;
-        StateMachineComponent::copy(object);
-    }
+  Core* clone() const override;
+  void copy(const StateMachineListenerBase& object)
+  {
+    m_TargetId = object.m_TargetId;
+    m_PhaseValue = object.m_PhaseValue;
+    m_ListenerFlags = object.m_ListenerFlags;
+    StateMachineComponent::copy(object);
+  }
 
-    bool deserialize(uint16_t propertyKey, BinaryReader& reader) override
+  bool deserialize(uint16_t propertyKey, BinaryReader& reader) override
+  {
+    switch (propertyKey)
     {
-        switch (propertyKey)
-        {
-            case targetIdPropertyKey:
-                m_TargetId = CoreUintType::deserialize(reader);
-                return true;
-            case listenerTypeValuePropertyKey:
-                m_ListenerTypeValue = CoreUintType::deserialize(reader);
-                return true;
-            case eventIdPropertyKey:
-                m_EventId = CoreUintType::deserialize(reader);
-                return true;
-        }
-        return StateMachineComponent::deserialize(propertyKey, reader);
+      case targetIdPropertyKey:
+        m_TargetId = CoreIdType::runtimeDeserialize(reader);
+        return true;
+      case phaseValuePropertyKey:
+        m_PhaseValue = CoreUintType::deserialize(reader);
+        return true;
+      case listenerFlagsPropertyKey:
+        m_ListenerFlags = CoreUintType::deserialize(reader);
+        return true;
     }
+    return StateMachineComponent::deserialize(propertyKey, reader);
+  }
 
 protected:
-    virtual void targetIdChanged() {}
-    virtual void listenerTypeValueChanged() {}
-    virtual void eventIdChanged() {}
+#ifdef WITH_RIVE_EDITOR
+#include "editor_native/generated/animation/state_machine_listener_ext.inl"
+#endif
 };
 } // namespace rive
 

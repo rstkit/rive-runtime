@@ -7,78 +7,64 @@
 
 using namespace rive;
 
-DataConverterNumberToList::~DataConverterNumberToList()
+DataValue* DataConverterNumberToList::convert(
+    DataValue* input,
+    DataBind* dataBind)
 {
-    for (auto& item : m_listItems)
+  if (input->is<DataValueList>())
+  {
+    return input;
+  }
+  else if (input->is<DataValueNumber>())
+  {
+    m_output.clear();
+    auto inputNumber = input->as<DataValueNumber>();
+    auto count = std::max(0, (int)std::floor(inputNumber->value()));
+    if (m_file != nullptr && m_file->viewModel(viewModelId()) != nullptr)
     {
-        item->unref();
+      auto viewModel = m_file->viewModel(viewModelId());
+      if (count > m_listItems.size())
+      {
+        while (m_listItems.size() < count)
+        {
+          auto item = make_rcp<ViewModelInstanceListItem>();
+          auto copy = m_file->createDefaultViewModelInstance(viewModel);
+          item->viewModelInstance(copy);
+          m_listItems.push_back(item);
+        }
+      }
+      else if (count < m_listItems.size())
+      {
+        while (m_listItems.size() > count)
+        {
+          m_listItems.pop_back();
+        }
+      }
     }
-}
-
-DataValue* DataConverterNumberToList::convert(DataValue* input,
-                                              DataBind* dataBind)
-{
-    if (input->is<DataValueList>())
+    else
     {
-        return input;
+      clearItems();
     }
-    else if (input->is<DataValueNumber>())
+    for (auto item : m_listItems)
     {
-        m_output.clear();
-        auto inputNumber = input->as<DataValueNumber>();
-        auto count = std::max(0, (int)std::floor(inputNumber->value()));
-        if (m_file != nullptr && m_file->viewModel(viewModelId()) != nullptr)
-        {
-            auto viewModel = m_file->viewModel(viewModelId());
-            if (count > m_listItems.size())
-            {
-                auto defaultInstance = viewModel->defaultInstance();
-                while (m_listItems.size() < count)
-                {
-                    auto item = new ViewModelInstanceListItem();
-                    auto copy = rcp<ViewModelInstance>(
-                        defaultInstance->clone()->as<ViewModelInstance>());
-                    item->viewModelInstance(copy);
-                    m_listItems.push_back(item);
-                }
-            }
-            else if (count < m_listItems.size())
-            {
-                while (m_listItems.size() > count)
-                {
-                    auto item = m_listItems.back();
-                    m_listItems.pop_back();
-                    item->unref();
-                }
-            }
-        }
-        else
-        {
-            clearItems();
-        }
-        for (auto item : m_listItems)
-        {
-            m_output.addItem(item);
-        }
-        return &m_output;
+      m_output.addItem(item);
     }
-    return nullptr;
+    return &m_output;
+  }
+  return nullptr;
 }
 
 void DataConverterNumberToList::clearItems()
 {
-    for (auto& item : m_listItems)
-    {
-        item->unref();
-    }
-    m_listItems.clear();
+  // The rcps let go of the items; lists still showing them keep their own.
+  m_listItems.clear();
 }
 
 void DataConverterNumberToList::viewModelIdChanged()
 {
-    // Clear the cached items if viewmodel changes
-    clearItems();
-    markConverterDirty();
+  // Clear the cached items if viewmodel changes
+  clearItems();
+  markConverterDirty();
 }
 
 void DataConverterNumberToList::file(File* value) { m_file = value; }
@@ -86,8 +72,8 @@ File* DataConverterNumberToList::file() const { return m_file; }
 
 Core* DataConverterNumberToList::clone() const
 {
-    auto clone = static_cast<DataConverterNumberToList*>(
-        DataConverterNumberToListBase::clone());
-    clone->file(file());
-    return clone;
+  auto clone = static_cast<DataConverterNumberToList*>(
+      DataConverterNumberToListBase::clone());
+  clone->file(file());
+  return clone;
 }

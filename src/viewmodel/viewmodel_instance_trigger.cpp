@@ -9,17 +9,17 @@ using namespace rive;
 
 void ViewModelInstanceTrigger::propertyValueChanged()
 {
-    addDirt(ComponentDirt::Bindings);
+  addDirt(ComponentDirt::Bindings);
 #ifdef WITH_RIVE_TOOLS
-    if (m_changedCallback != nullptr)
-    {
-        m_changedCallback(this, propertyValue());
-    }
+  if (m_changedCallback != nullptr)
+  {
+    m_changedCallback(this, propertyValue());
+  }
 #endif
+  onValueChanged();
 }
 
-void ViewModelInstanceTrigger::advanced()
+void ViewModelInstanceTrigger::applyValue(DataValueInteger* dataValue)
 {
-    propertyValue(0);
-    m_usedLayers.clear();
+  propertyValue(dataValue->value());
 }
